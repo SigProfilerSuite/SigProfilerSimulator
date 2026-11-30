@@ -348,16 +348,17 @@ def _run_indel_simulator(synthetic_chrom_dir, tmp_path, vcf, label):
 
 
 class TestSimulatorIndelCoordinates:
-    def test_maf_start_position_matches_vcf_position(self, synthetic_chrom_dir, tmp_path):
-        """Default (MAF) mode must anchor Reference_Allele at the same
-        genomic position that vcf=True mode reports, not one base downstream."""
+    def test_maf_start_position_is_vcf_position_plus_one(self, synthetic_chrom_dir, tmp_path):
+        """SigProfilerMatrixGenerator reads MAF indels as start = Start_position - 1,
+        so the default (MAF) mode must write the vcf=True anchor position + 1."""
         vcf_row = _run_indel_simulator(synthetic_chrom_dir, tmp_path, vcf=True, label="vcf")
         maf_row = _run_indel_simulator(synthetic_chrom_dir, tmp_path, vcf=False, label="maf")
 
         vcf_pos = int(vcf_row[1])
         maf_start_position = int(maf_row[5])
 
-        assert maf_start_position == vcf_pos
+        assert maf_start_position == vcf_pos + 1
+        assert int(maf_row[6]) == maf_start_position
 
 
 # ─── sample ordering determinism ───────────────────────────────────────────

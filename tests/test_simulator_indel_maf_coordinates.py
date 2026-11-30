@@ -33,9 +33,6 @@ TSB_REF_REV = {'N': {'A': 0, 'C': 1, 'G': 2, 'T': 3, 'N': 16},
                'U': {'A': 8, 'C': 9, 'G': 10, 'T': 11, 'N': 18},
                'B': {'A': 12, 'C': 13, 'G': 14, 'T': 15, 'N': 19}}
 
-# Removed together with the fix (audit sps-indel-2026-11, finding 1).
-pytestmark = pytest.mark.xfail(strict=True, reason="sps-indel-2026-11 #1: MAF indel start is not POS + 1")
-
 CHROM = "1"
 SAMPLE = "S1"
 CHROM_LENGTH = 9000
