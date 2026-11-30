@@ -322,6 +322,69 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 	return(chrom_range)
 
 
+def build_id83_chrom_catalogues (catalogue_file, project_path, chromosomes):
+	'''
+	Creates the per-chromosome ID83 matrices (<catalogue_file>.chr<N>) from the seqinfo
+	files that SigProfilerMatrixGenerator writes (output/vcf_files/ID/<chr>_seqinfo.txt).
+
+	SigProfilerMatrixGenerator writes the per-chromosome ID83 matrix only for the
+	unrestricted genome, not with exome or a BED file. Every seqinfo line holds the
+	ID415 class of one indel (e.g. 'T:1:Del:T:5'); the ID83 class is the same without
+	the leading strand label ('1:Del:T:5').
+
+	Parameters:
+		catalogue_file  -> the global ID83 matrix; its header and row order are kept
+		  project_path  -> project folder that contains output/vcf_files/ID/
+			chromosomes  -> chromosomes to build matrices for
+
+	Existing per-chromosome files are not overwritten, and chromosomes without
+	seqinfo (or without indels) are skipped.
+
+	Returns:
+		created  -> number of per-chromosome files written
+	'''
+	seqinfo_dir = os.path.join(project_path, "output", "vcf_files", "ID")
+	with open(catalogue_file) as f:
+		header = f.readline().rstrip("\n").split("\t")
+		rows = [l.split("\t", 1)[0] for l in f if l.strip()]
+	samples = header[1:]
+	created = 0
+	for chrom in chromosomes:
+		seqinfo = os.path.join(seqinfo_dir, chrom + "_seqinfo.txt")
+		if not os.path.exists(seqinfo) or os.path.exists(catalogue_file + ".chr" + chrom):
+			continue
+		counts = {}
+		with open(seqinfo) as f:
+			for line in f:
+				cols = line.rstrip("\n").split("\t")
+				if len(cols) < 4:
+					continue
+				indel_class = cols[3].split(":", 1)[1] if cols[3][:2] in ("N:", "T:", "U:", "B:", "Q:") else cols[3]
+				key = (indel_class, cols[0])
+				counts[key] = counts.get(key, 0) + 1
+		if not counts:
+			continue
+		with open(catalogue_file + ".chr" + chrom, "w") as out:
+			out.write("\t".join(header) + "\n")
+			for row in rows:
+				out.write("\t".join([row] + [str(counts.get((row, sample), 0)) for sample in samples]) + "\n")
+		created += 1
+	return created
+
+
+def check_chrom_catalogues (mutation_tracker, catalogue_files):
+	'''
+	Raises a ValueError if a context has no per-chromosome mutation matrix at all.
+	Without it the tracker of that context is empty and the simulation would fail
+	later with 'Sample larger than population or is negative'.
+	'''
+	for context in mutation_tracker:
+		if not mutation_tracker[context]:
+			raise ValueError("No per-chromosome mutation matrix was found for context '" + str(context) +
+				"' (expected files like '" + str(catalogue_files[context]) + ".chr<N>'). "
+				"Cannot simulate in chrom_based mode without them.")
+
+
 def mutation_preparation_chromosomes (catalogue_files, matrix_path, chromosomes, project, log_file):
 	out = open(log_file, 'a')
 	sample_names = []
