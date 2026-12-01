@@ -267,16 +267,17 @@ def random_base (limit_start, limit_end, prng=None):
 	draw = prng.randint if prng is not None else random.randint
 	return (('ATCG')[draw(limit_start,limit_end)])
 
-def random_base_sub (bases):
+def random_base_sub (bases, prng=None):
 	'''
 	Returns a random nucleotide.
 
-	Inputs: None
+	Inputs: prng -> optional random.Random to draw from; the global random state if omitted
 
 	Returns: A, C, G, or T
 	'''
 
-	return ((bases)[random.randint(0, len(bases)-1)])
+	draw = prng.randint if prng is not None else random.randint
+	return ((bases)[draw(0, len(bases)-1)])
 
 def remove_indel_type (indel_types, key, kind):
 	'''
@@ -1601,7 +1602,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										u = 0
 									# Randomly chooses a location on the current chromosome
 									if maskRanges:
-										weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+										weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 										random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 									else:
 										random_number = fastrand.pcg32bounded(location_range)
@@ -1647,7 +1648,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										# that the added bases don't exceed the desired homology length
 										for m in range (0, M_length-int(indels_M[1])-1, 1):
 											while len(remaining_sequence) != 1:
-												new_base = random_base(0,3)
+												new_base = random_base(0,3,prng=prng)
 												if new_base != tsb_ref[sequence[random_number+int(indels_M[1])]][1]:
 													remaining_sequence += new_base
 											potential_sequence += new_base#random_base(0,3)
@@ -1656,7 +1657,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										# Adds random bases until the desired insertion length is met,
 										# without introducing reverse homology
 										while len(potential_sequence) != M_length:
-											last_base = random_base(0,3)
+											last_base = random_base(0,3,prng=prng)
 											if last_base != reverse_homology[-1]:
 												potential_sequence += last_base
 
@@ -1884,7 +1885,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											if tsb_type != 'Q':
 												location_range = chrom_bias_lengths[tsb_type][-1]
 												if maskRanges:	
-													weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+													weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 													possibleRanges = intersections([[weighted_range[0], weighted_range[1] + weighted_range[0]]], chrom_bias[tsb_type])
 													if not possibleRanges:
 														# The mask range falls only on regions of another transcription bias
@@ -1900,7 +1901,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 													random_number = (chrom_bias_lengths[tsb_type][specific_range] - random_range) + chrom_bias[tsb_type][specific_range][0]
 											else:
 												if maskRanges:
-													weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+													weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 													random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 												else:												
 													random_number = fastrand.pcg32bounded(location_range)
@@ -2359,13 +2360,13 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											potential_sequence = ''
 											if int(indels_O[0]) == 1:
 												if tsb_ref[sequence[random_number]][1] == 'T':
-													potential_sequence += random_base_sub('ACG')
+													potential_sequence += random_base_sub('ACG', prng=prng)
 												elif tsb_ref[sequence[random_number]][1] == 'A':
-													potential_sequence += random_base_sub('TCG')
+													potential_sequence += random_base_sub('TCG', prng=prng)
 												elif tsb_ref[sequence[random_number]][1] == 'C':
-													potential_sequence += random_base_sub('ATG')												
+													potential_sequence += random_base_sub('ATG', prng=prng)												
 												else:
-													potential_sequence += random_base_sub('ACT')
+													potential_sequence += random_base_sub('ACT', prng=prng)
 
 												if potential_sequence != indels_O[2] and revcompl(potential_sequence) != indels_O[2]:
 													continue
@@ -2373,7 +2374,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											# INDEL length
 											else:
 												for m in range (0, int(indels_O[0]), 1):
-													potential_sequence += random_base(0,3)
+													potential_sequence += random_base(0,3,prng=prng)
 
 											if bias != 'N':
 												if not bool(re.match("^[CT]*$", potential_sequence)) and not bool(re.match("^[GA]*$", potential_sequence)):
@@ -2462,7 +2463,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 
 								# Picks a random location to throw a mutation limited to the
 								if maskRanges:
-									weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+									weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 									random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 								else:
 									random_number = fastrand.pcg32bounded(location_range)
@@ -2674,7 +2675,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										if tsb_type != 'Q':
 											location_range = chrom_bias_lengths[tsb_type][-1]
 											if maskRanges:	
-												weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+												weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 												possibleRanges = intersections([[weighted_range[0], weighted_range[1] + weighted_range[0]]], chrom_bias[tsb_type])
 												random_range = possibleRanges[fastrand.pcg32bounded(len(possibleRanges))]
 												random_number = fastrand.pcg32bounded(random_range[1]-random_range[0]) + random_range[0]
@@ -2684,7 +2685,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 												random_number = (chrom_bias_lengths[tsb_type][specific_range] - random_range) + chrom_bias[tsb_type][specific_range][0]
 										else:
 											if maskRanges:
-												weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+												weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 												random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 											else:
 												location_range = len(sequence)
@@ -2728,7 +2729,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									# nuc_bias = tsb_type
 									nuc_bias = tsb_ref[sequence[random_number]][0]
 									if ('288' in contexts or '4608' in contexts) and nuc_bias == 'B':
-										nuc_bias = random.choice(('T', 'U'))
+										nuc_bias = prng.choice(('T', 'U'))
 
 
 									if sim == 8:
