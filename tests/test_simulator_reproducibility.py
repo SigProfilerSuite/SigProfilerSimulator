@@ -167,13 +167,16 @@ print(hashlib.sha256(T.run_scenario(root, {name!r}, seed=7).encode()).hexdigest(
 
 
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
-def test_the_output_is_the_same_across_processes_and_hash_seeds(name):
+def test_the_output_is_the_same_across_processes_and_hash_seeds(name, tmp_path):
     digests = set()
     for hash_seed, state in (("0", 1), ("1", 2), ("2", 3), ("random", 4)):
+        # PYTHONHASHSEED must reach the child, so no -I; running from an empty folder keeps the
+        # current directory out of its import path (python -P exists only from Python 3.11).
         env = dict(os.environ, PYTHONHASHSEED=hash_seed)
         run = subprocess.run(
-            [sys.executable, "-P", "-c", SUBPROCESS_CODE.format(tests=TESTS_DIR, state=state, name=name)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=env)
+            [sys.executable, "-c", SUBPROCESS_CODE.format(tests=TESTS_DIR, state=state, name=name)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=env,
+            cwd=str(tmp_path))
         assert run.returncode == 0, run.stderr[-800:]
         digests.add(run.stdout.strip().splitlines()[-1])
     assert len(digests) == 1, "the output changes with PYTHONHASHSEED or with the process state"
