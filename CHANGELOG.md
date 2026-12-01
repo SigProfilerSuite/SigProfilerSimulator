@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-01
+
+### Changed
+
+- test(simulator): cover indel MAF coordinates in every output branch
+
+- test(simulator): cover the console traceback when a run fails
+
+
+### Fixed
+
+- fix(simulator): write indel MAF Start/End_position as POS + 1
+
+- fix(simulator): rebuild per-chromosome ID83 matrices for exome/BED and fail clearly
+
+- fix(simulator): place BED/exome insertions inside the regions
+
+- fix(simulator)!: extend BED/exome regions by the cushion, as SPMG does
+
 ## [1.3.2] - 2026-11-23
 
 ### Changed
