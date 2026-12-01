@@ -92,18 +92,18 @@ class TestBedRanges:
         expected = sorted(set(range(100, 105)) | set(range(200, 203)))
         assert sorted(result) == expected
 
-    def test_cushion_excludes_edges(self, tmp_path):
-        """cushion excludes edge bases, it does not expand the range."""
+    def test_cushion_extends_both_edges(self, tmp_path):
+        """cushion extends the range on both sides, as SigProfilerMatrixGenerator does."""
         p = tmp_path / "cushion.bed"
         p.write_text("1\t100\t110\n")
         result = bed_ranges("1", str(p), cushion=2)
-        assert sorted(result) == list(range(102, 108))
+        assert sorted(result) == list(range(98, 112))
 
-    def test_cushion_can_empty_a_short_interval(self, tmp_path):
+    def test_cushion_does_not_empty_a_short_interval(self, tmp_path):
         p = tmp_path / "cushion_short.bed"
         p.write_text("1\t100\t103\n")
         result = bed_ranges("1", str(p), cushion=2)
-        assert result == []
+        assert sorted(result) == list(range(98, 105))
 
     def test_absent_chrom_returns_empty(self, bed_file):
         result = bed_ranges("9", bed_file, cushion=0)

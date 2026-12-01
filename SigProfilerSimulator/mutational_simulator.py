@@ -281,11 +281,14 @@ def random_base_sub (bases):
 def bed_ranges (chrom_sim, bed_file, cushion):
 	'''
 	Returns a list containing the positions corresponding with the desired
-	ranges from the BED file provided by the user.
+	ranges from the BED file provided by the user. The ranges are extended by
+	cushion bases on both sides, the same definition SigProfilerMatrixGenerator
+	uses to decide whether a mutation falls inside an exome or BED region.
 
 	Parameters:
 		  chrom_sim  -> chromosome of interest
 		   bed_file  -> input file that contains the desired ranges
+			cushion  -> bases added on each side of every range
 
 	Returns:
 		chrom_range  -> a list with all positions that fall within the 
@@ -312,9 +315,10 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 			start = int(fields[1])
 			end = int(fields[2])
 
-			# cushion excludes edge bases from the eligible range rather than
-			# expanding it: eligible coordinates are [start+cushion, end-cushion)
-			for i in range (start+cushion, end-cushion, 1):
+			# cushion extends the region on both sides, as in SigProfilerMatrixGenerator,
+			# which counts a mutation as inside when start - cushion <= position <= end + cushion.
+			# Eligible coordinates are [start-cushion, end+cushion), never below 0.
+			for i in range (max(0, start-cushion), end+cushion, 1):
 				chrom_range.append(i)
 
 	# Sorts and returns the list in case the BED file was not sorted previously
@@ -912,6 +916,9 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 			initial_seq = f.read().strip()
 			if updating:
 				initial_seq = list(initial_seq)
+		if bed:
+			# The extended regions can run past the end of the chromosome
+			chrom_range = [position for position in chrom_range if position < len(initial_seq)]
 				
 		# Collect mask probabilities
 		maskRanges = None

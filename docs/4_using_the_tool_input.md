@@ -62,7 +62,7 @@ Then call the function with the required parameters:
 | `noisePoisson` | Boolean | Add Poisson-distributed noise to the simulated mutations. Default: `False` |
 | `noiseUniform` | Float | Add uniform noise to the simulated mutations. Default: `0` |
 | `spacing` | Integer | Minimum spacing (in bp) enforced between simulated mutations. Default: `1` |
-| `cushion` | Integer | Cushion (in bp) around the edges of BED file regions within which mutations will not be placed. Default: `100` |
+| `cushion` | Integer | Cushion (in bp) added on both sides of every exome or BED file region; mutations may be placed within `[start - cushion, end + cushion]`. Same definition as in SigProfilerMatrixGenerator. Default: `100` |
 | `overlap` | Boolean | Allow simulated mutations to overlap. Default: `False` |
 | `updating` | Boolean | Update mutation types during simulation. Default: `False` |
 | `region` | String | Restrict simulations to a single chromosome (e.g., `"1"`). Default: `None` |

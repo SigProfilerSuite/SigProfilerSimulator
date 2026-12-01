@@ -74,3 +74,42 @@ def test_simulated_indels_fall_inside_the_bed_regions(tmp_path, setup, group):
         pos = int(row[5]) - 1  # MAF Start_position is the anchor position + 1
         assert any(s <= pos <= e for s, e in REGIONS), \
             "%s placed at %d, outside %r" % (row[-1], pos, REGIONS)
+
+
+def _simulate(tmp_path, chrom_dir, bed_file, classes, cushion):
+    random.seed(0)
+    np.random.seed(0)
+    out = str(tmp_path / "out_cushion") + "/"
+    tracker = {"ID": {SAMPLE: {k: {CHROM: 3} for k in classes}}}
+    simulator(
+        sample_names=[SAMPLE], mutation_tracker=tracker, chromosome_string_path=chrom_dir,
+        tsb_ref=TSB_REF, tsb_ref_rev=TSB_REF_REV, simulation_number=1, seed=7, cushion=cushion,
+        output_path=out, updating=False, chromosomes=[CHROM], project="bed",
+        genome="GRCh37", bed=True, bed_file=bed_file, contexts=["ID"], overlap=False,
+        project_path=str(tmp_path) + "/", seqInfo=False, log_file=str(tmp_path / "log_c.txt"),
+        spacing=1, noisePoisson=False, noiseUniform=0, vcf=False, mask=None,
+    )
+    with open(out + "1_" + CHROM + ".maf") as f:
+        return [l.rstrip("\n").split("\t") for l in f if l.strip()]
+
+
+class TestCushionInSimulator:
+    """The cushion extends the regions (SPMG definition): [start - cushion, end + cushion]."""
+
+    def test_short_region_with_the_default_cushion_still_receives_mutations(self, tmp_path, setup):
+        chrom_dir, _ = setup
+        bed = tmp_path / "short.bed"
+        bed.write_text("%s\t%d\t%d\n" % (CHROM, 3000, 3120))  # exome-sized bait (120 bp)
+        rows = _simulate(tmp_path, chrom_dir, str(bed), CLASSES["deletions"], cushion=100)
+        assert rows, "a 120 bp region with cushion=100 must not leave the simulator without positions"
+        for row in rows:
+            pos = int(row[5]) - 1
+            assert 3000 - 100 <= pos <= 3120 + 100
+
+    def test_region_next_to_the_chromosome_end_does_not_overflow(self, tmp_path, setup):
+        chrom_dir, _ = setup
+        bed = tmp_path / "end.bed"
+        bed.write_text("%s\t%d\t%d\n" % (CHROM, 8900, 8990))  # the chromosome has 9000 bases
+        rows = _simulate(tmp_path, chrom_dir, str(bed), CLASSES["deletions"], cushion=100)
+        assert rows
+        assert all(int(row[5]) - 1 < 9000 for row in rows)
