@@ -308,6 +308,13 @@ def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, s
                         matGen.SigProfilerMatrixGeneratorFunc(project, genome, project_path ,plot=False, exome=exome, bed_file=bed_file, cushion=cushion)
                         # print("The matrix file has been created. Continuing with simulations...")
 
+        # SigProfilerMatrixGenerator does not write the per-chromosome ID83 matrices with
+        # exome or a BED file: rebuild them from the seqinfo files it does write.
+        if chrom_based and (exome or bed_file):
+            for context in contexts:
+                if context in ('ID', 'INDEL', '83') and os.path.exists(catalogue_files[context]):
+                    simScript.build_id83_chrom_catalogues(catalogue_files[context], project_path, chromosomes)
+
         if exome:
             exome_file = ref_dir + "/references/chromosomes/exome/" + genome + "/" + genome + "_exome.interval_list"
 
@@ -406,6 +413,7 @@ def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, s
         print()
         if chrom_based:
             sample_names, mut_prep, mut_dict = simScript.mutation_preparation_chromosomes(catalogue_files, matrix_path, chromosomes, project, log_file)
+            simScript.check_chrom_catalogues(mut_dict, catalogue_files)
             reference_sample = sample_names[0]
         elif region:
             sample_names, mut_prep, mut_dict = simScript.mutation_preparation_region(catalogue_files, matrix_path, project, log_file, region)

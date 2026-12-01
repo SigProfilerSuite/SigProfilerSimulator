@@ -41,7 +41,7 @@ def parse_arguments_simulate_mutations(args: List[str], description: str) -> arg
     parser.add_argument("--spacing", type=int, default=1, help="Minimum spacing between mutations (default: 1).")
     parser.add_argument("--noisePoisson", type=str2bool, nargs="?", const=True, default=False, help="Add Poisson noise to mutation counts (default: False).")
     parser.add_argument("--noiseUniform", type=int, default=0, help="Add uniform noise (percentage) to mutation counts (default: 0).")
-    parser.add_argument("--cushion", type=int, default=100, help="Cushion around chromosome ends (default: 100).")
+    parser.add_argument("--cushion", type=int, default=100, help="Bases added on each side of exome/BED regions, as in SigProfilerMatrixGenerator (default: 100).")
     parser.add_argument("--region", default=None, help="Restrict simulation to a single chromosome (e.g. '1').")
     parser.add_argument("--vcf", type=str2bool, nargs="?", const=True, default=False, help="Output VCF files per sample (default: False).")
     parser.add_argument("--mask", default=None, help="Path to a mutation rate mask file.")

@@ -740,6 +740,38 @@ class TestStderrRestored:
             shutil.rmtree(project_path, ignore_errors=True)
 
 
+@grch37
+class TestStderrOnFailure:
+    """stderr is redirected to logs/*.err during a run; a failure must still reach the
+    console (the traceback is not left only in the .err file) and the exit code must be non-zero."""
+
+    def test_traceback_reaches_the_console_and_stderr_is_restored(self):
+        import subprocess
+        import sys
+        project_path = tempfile.mkdtemp() + "/"
+        os.makedirs(project_path + "input/")  # no VCF: the run fails after stderr was redirected
+        code = (
+            "import sys\n"
+            "from SigProfilerSimulator.SigProfilerSimulator import SigProfilerSimulator\n"
+            "original = sys.stderr\n"
+            "try:\n"
+            "    SigProfilerSimulator(%r, %r, %r, ['96'])\n"
+            "finally:\n"
+            "    print('RESTORED' if sys.stderr is original and not sys.stderr.closed else 'NOT_RESTORED')\n"
+        ) % (PROJECT, project_path, GENOME)
+        try:
+            run = subprocess.run([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, universal_newlines=True)
+            assert run.returncode != 0
+            assert "Traceback" in run.stderr
+            assert "RESTORED" in run.stdout and "NOT_RESTORED" not in run.stdout
+            for err in os.listdir(project_path + "logs/"):
+                if err.endswith(".err"):
+                    assert os.path.getsize(project_path + "logs/" + err) == 0
+        finally:
+            shutil.rmtree(project_path, ignore_errors=True)
+
+
 # ─── run manifests don't collide and record all parameters ────────────────
 
 @grch37
