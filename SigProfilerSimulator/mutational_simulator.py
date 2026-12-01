@@ -278,6 +278,20 @@ def random_base_sub (bases):
 
 	return ((bases)[random.randint(0, len(bases)-1)])
 
+def remove_indel_type (indel_types, key, kind):
+	'''
+	Removes one consumed indel kind ('Del' or 'Ins') from indel_types[key].
+
+	A deletion and an insertion of the same length, repeats, type and bias share one
+	key, so the key holds both kinds. Remove the kind that was placed (not simply the
+	first element) and drop the key only when no kind is left.
+	'''
+	if len(indel_types[key]) > 1:
+		indel_types[key].remove(kind)
+	else:
+		del indel_types[key]
+
+
 def bed_ranges (chrom_sim, bed_file, cushion):
 	'''
 	Returns a list containing the positions corresponding with the desired
@@ -2109,7 +2123,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 
 													# Checks to see if the forward homology is desired and that the reverse
 													# homology equals 0. 
-													if mainType1 in indel_types[tsb_type] and homology_size2 == 0:
+													if mainType1 in indel_types[tsb_type] and 'Del' in indel_types[tsb_type][mainType1] and homology_size2 == 0:
 
 															if not overlap:
 																for p in range(random_number, random_number+i, 1):
@@ -2150,10 +2164,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 																del mutationsCountTSB[tsb_type][complete_indel]
 																indel_lengths[tsb_type].remove(i)
 																repeat_lengths[tsb_type].remove(homology_size1)
-																if len(indel_types[tsb_type][mainType1]) > 1:
-																	del indel_types[tsb_type][mainType1][0]
-																else:
-																	del indel_types[tsb_type][mainType1]
+																remove_indel_type(indel_types[tsb_type], mainType1, 'Del')
 															break
 
 
