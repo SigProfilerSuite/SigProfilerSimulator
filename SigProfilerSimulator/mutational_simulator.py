@@ -2343,7 +2343,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											if "N" not in seq:
 												if seq2 != potential_sequence and seq != potential_sequence:
 													if not overlap:
-														for p in range(random_number, random_number+i, 1):
+														for p in range(random_number, random_number+int(indels_O[0])+1, 1):
 															if p in recorded_positions:
 																stop_flag = True
 													if stop_flag:

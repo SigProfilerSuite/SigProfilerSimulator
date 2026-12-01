@@ -114,7 +114,6 @@ class TestRemoveIndelType:
         assert types == {"31MB": ["Del"]}
 
 
-@pytest.mark.xfail(strict=True, reason="sps-indel-2026-11 #8: the overlap check uses a stale loop variable")
 class TestZeroRepeatInsertionOverlapCheck:
     def test_insertions_alone_do_not_depend_on_a_loop_variable_of_other_branches(
             self, tmp_path, tsb_setup):
