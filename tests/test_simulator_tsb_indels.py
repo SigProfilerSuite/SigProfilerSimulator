@@ -133,3 +133,37 @@ class TestZeroRepeatInsertionOverlapCheck:
         assert len(positions) == 40
         gaps = [b - a for a, b in zip(positions, positions[1:])]
         assert min(gaps) >= 4, gaps
+
+
+class TestTsbMaskWithoutOverlap:
+    """A mask range that lies only in regions of another transcription bias has no
+    intersection with the ranges of the class being simulated; the draw must be repeated
+    instead of failing."""
+
+    MASK = ("Chrom\tStart\tEnd\tProbability\n"
+            "1\t0\t2999\t0.5\n"        # inside the N region only
+            "1\t5000\t7999\t0.5\n")    # inside the B region only
+
+    @pytest.mark.parametrize("seed", [7, 8, 9, 10, 11])
+    def test_b_class_with_a_mask_that_also_covers_the_n_region(self, tmp_path, tsb_setup, seed):
+        mask = tmp_path / "mask.tsv"
+        mask.write_text(self.MASK)
+        random.seed(0)
+        np.random.seed(0)
+        out = str(tmp_path / "out") + "/"
+        os.makedirs(out)
+        simulator(
+            sample_names=[SAMPLE],
+            mutation_tracker={"ID415": {SAMPLE: {"B:1:Del:T:0": {CHROM: 12}}}},
+            chromosome_string_path=tsb_setup, tsb_ref=TSB_REF, tsb_ref_rev=TSB_REF_REV,
+            simulation_number=1, seed=seed, cushion=0, output_path=out, updating=False,
+            chromosomes=[CHROM], project="tsb", genome="GRCh37", bed=False, bed_file=None,
+            contexts=["ID415"], overlap=False, project_path=str(tmp_path) + "/", seqInfo=False,
+            log_file=str(tmp_path / "log.txt"), spacing=1, noisePoisson=False, noiseUniform=0,
+            vcf=False, mask=str(mask))
+        with open(out + "1_1.maf") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
+        assert len(rows) == 12
+        for row in rows:
+            pos = int(row[5]) - 1
+            assert 5000 <= pos <= 7999, "B mutation placed outside the part of the mask that has B bases"

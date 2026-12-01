@@ -1886,6 +1886,9 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 												if maskRanges:	
 													weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
 													possibleRanges = intersections([[weighted_range[0], weighted_range[1] + weighted_range[0]]], chrom_bias[tsb_type])
+													if not possibleRanges:
+														# The mask range falls only on regions of another transcription bias
+														continue
 													random_range = possibleRanges[fastrand.pcg32bounded(len(possibleRanges))]
 													try:
 														random_number = fastrand.pcg32bounded(random_range[1]-random_range[0]) + random_range[0]
