@@ -403,6 +403,60 @@ def check_chrom_catalogues (mutation_tracker, catalogue_files):
 				"Cannot simulate in chrom_based mode without them.")
 
 
+def unify_microhomology_insertions (counts):
+	'''
+	Returns a copy of counts in which every insertion by microhomology is counted as an
+	insertion with 0 repeats, the way SigProfilerMatrixGenerator labels them.
+
+	SigProfilerMatrixGenerator runs with limited_indel = True, so an insertion with
+	microhomology gets the key 'L:Ins:R:0' (ID83) or '<bias>:L:Ins:R:0' (ID415) and its
+	matrices never hold an 'Ins:M' class. A catalogue that does carry them (for example one
+	not written by SigProfilerMatrixGenerator) would otherwise lose those mutations: the
+	simulator has no working placement for them.
+
+	Parameters:
+		counts  -> dictionary {class: count} or {class: {chromosome: count}}
+
+	Returns:
+		unified  -> the same structure; the counts of the classes that collapse into one
+					key are added
+	'''
+	unified = {}
+	for key, value in counts.items():
+		parts = key.split(':')
+		if len(parts) >= 4 and parts[-3] == 'Ins' and parts[-2] == 'M':
+			parts[-2] = 'R'
+			parts[-1] = '0'
+			key = ':'.join(parts)
+		if isinstance(value, dict):
+			merged = unified.setdefault(key, {})
+			for chrom, number in value.items():
+				merged[chrom] = merged.get(chrom, 0) + number
+		else:
+			unified[key] = unified.get(key, 0) + value
+	return unified
+
+
+def unify_catalogue_microhomology (samples, mutation_tracker, out):
+	'''
+	Applies unify_microhomology_insertions to the counts read from the catalogues, in place,
+	and notes it in the log when a catalogue had insertions by microhomology.
+	'''
+	found = False
+	for data in (samples, mutation_tracker):
+		if not data:
+			continue
+		for context in data:
+			for sample in data[context]:
+				if any(':Ins:M:' in key for key in data[context][sample]):
+					found = True
+					data[context][sample] = unify_microhomology_insertions(data[context][sample])
+	if found:
+		message = "Insertions by microhomology (Ins:M) were counted as insertions with 0 repeats (Ins:R:0), as SigProfilerMatrixGenerator does."
+		print(message, file=out)
+		print(message)
+
+
 def mutation_preparation_chromosomes (catalogue_files, matrix_path, chromosomes, project, log_file):
 	out = open(log_file, 'a')
 	sample_names = []
@@ -462,6 +516,7 @@ def mutation_preparation_chromosomes (catalogue_files, matrix_path, chromosomes,
 						sample_index += 1  
 
 
+	unify_catalogue_microhomology(samples, mutation_tracker, out)
 	sample_names = list(dict.fromkeys(sample_names))
 	print("Files successfully read and mutations collected. Mutation assignment starting now.", file=out)
 	print("Files successfully read and mutations collected. Mutation assignment starting now.")
@@ -524,6 +579,7 @@ def mutation_preparation_region(catalogue_files, matrix_path, project, log_file,
 					sample_index += 1  
 
 
+	unify_catalogue_microhomology(samples, mutation_tracker, out)
 	sample_names = list(dict.fromkeys(sample_names))
 	print("Files successfully read and mutations collected. Mutation assignment starting now.", file=out)
 	print("Files successfully read and mutations collected. Mutation assignment starting now.")
@@ -582,6 +638,7 @@ def mutation_preparation (catalogue_files, log_file):
 						samples[context][sample][nuc] = int(mutCount)
 					sample_index += 1  
 
+	unify_catalogue_microhomology(samples, None, out)
 	sample_names = list(dict.fromkeys(sample_names))
 	print("Files successfully read and mutations collected. Mutation assignment starting now.", file=out)
 	print("Files successfully read and mutations collected. Mutation assignment starting now.")
