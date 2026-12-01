@@ -92,18 +92,18 @@ class TestBedRanges:
         expected = sorted(set(range(100, 105)) | set(range(200, 203)))
         assert sorted(result) == expected
 
-    def test_cushion_excludes_edges(self, tmp_path):
-        """cushion excludes edge bases, it does not expand the range."""
+    def test_cushion_extends_both_edges(self, tmp_path):
+        """cushion extends the range on both sides, as SigProfilerMatrixGenerator does."""
         p = tmp_path / "cushion.bed"
         p.write_text("1\t100\t110\n")
         result = bed_ranges("1", str(p), cushion=2)
-        assert sorted(result) == list(range(102, 108))
+        assert sorted(result) == list(range(98, 112))
 
-    def test_cushion_can_empty_a_short_interval(self, tmp_path):
+    def test_cushion_does_not_empty_a_short_interval(self, tmp_path):
         p = tmp_path / "cushion_short.bed"
         p.write_text("1\t100\t103\n")
         result = bed_ranges("1", str(p), cushion=2)
-        assert result == []
+        assert sorted(result) == list(range(98, 105))
 
     def test_absent_chrom_returns_empty(self, bed_file):
         result = bed_ranges("9", bed_file, cushion=0)
@@ -348,16 +348,17 @@ def _run_indel_simulator(synthetic_chrom_dir, tmp_path, vcf, label):
 
 
 class TestSimulatorIndelCoordinates:
-    def test_maf_start_position_matches_vcf_position(self, synthetic_chrom_dir, tmp_path):
-        """Default (MAF) mode must anchor Reference_Allele at the same
-        genomic position that vcf=True mode reports, not one base downstream."""
+    def test_maf_start_position_is_vcf_position_plus_one(self, synthetic_chrom_dir, tmp_path):
+        """SigProfilerMatrixGenerator reads MAF indels as start = Start_position - 1,
+        so the default (MAF) mode must write the vcf=True anchor position + 1."""
         vcf_row = _run_indel_simulator(synthetic_chrom_dir, tmp_path, vcf=True, label="vcf")
         maf_row = _run_indel_simulator(synthetic_chrom_dir, tmp_path, vcf=False, label="maf")
 
         vcf_pos = int(vcf_row[1])
         maf_start_position = int(maf_row[5])
 
-        assert maf_start_position == vcf_pos
+        assert maf_start_position == vcf_pos + 1
+        assert int(maf_row[6]) == maf_start_position
 
 
 # ─── sample ordering determinism ───────────────────────────────────────────
