@@ -1527,6 +1527,8 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 									else:
 										random_number = fastrand.pcg32bounded(location_range)
+									if bed:
+										random_number = chrom_range[random_number]
 									u += 1
 
 									# Assigns the original naming convention
@@ -1651,6 +1653,8 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 									else:
 										random_number = fastrand.pcg32bounded(location_range)
+									if bed:
+										random_number = chrom_range[random_number]
 									if random_number in recorded_positions and not overlap:
 										continue
 									u += 1
