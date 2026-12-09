@@ -47,7 +47,7 @@ setup(
     url="",
     author="Erik Bergstrom",
     author_email="ebergstr@eng.ucsd.edu",
-    license="UCSD",
+    license="BSD-2-Clause",
     packages=find_packages(),
     python_requires=">=3.9",
     install_requires=[
