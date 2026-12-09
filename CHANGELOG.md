@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.3.5] - 2026-12-09
+
+### Fixed
+
+- fix(simulator): resolve the opportunity file without rewriting its path
+
 ## [1.3.4] - 2026-12-01
 
 ### Changed
