@@ -27,7 +27,12 @@ from SigProfilerSimulator.mutational_simulator import (
     probability_mask,
     simulator,
 )
-from SigProfilerSimulator.SigProfilerSimulator import SigProfilerSimulator, probability
+from SigProfilerSimulator.SigProfilerSimulator import (
+    SigProfilerSimulator,
+    _ensure_context_distribution_dir,
+    _resolve_context_distribution_file,
+    probability,
+)
 
 # Mirrors the tsb_ref / tsb_ref_rev encoding built in SigProfilerSimulator.py:
 # byte value -> [transcriptional bias, nucleotide]. simulator() takes these as
@@ -873,3 +878,68 @@ class TestParameterValidation:
     def test_negative_cushion_raises(self):
         with pytest.raises(ValueError, match="cushion must be"):
             self._call(cushion=-1)
+
+
+# ─── _resolve_context_distribution_file / _ensure_context_distribution_dir ──
+
+class TestResolveContextDistributionFile:
+    def test_plain_context_is_unchanged(self):
+        effective, path = _resolve_context_distribution_file(
+            "/ref", "GRCh37", "96", "female", bed_file=None, region=None, exome=False)
+        assert effective == "96"
+        assert path == "/ref/context_distributions/context_distribution_GRCh37_96_female.csv"
+
+    def test_288_maps_to_the_384_distribution_file(self):
+        effective, path = _resolve_context_distribution_file(
+            "/ref", "GRCh37", "288", "female", bed_file=None, region=None, exome=False)
+        assert effective == "384"
+        assert path == "/ref/context_distributions/context_distribution_GRCh37_384_female.csv"
+
+    def test_4608_maps_to_the_6144_distribution_file(self):
+        effective, path = _resolve_context_distribution_file(
+            "/ref", "GRCh37", "4608", "male", bed_file=None, region=None, exome=False)
+        assert effective == "6144"
+        assert path == "/ref/context_distributions/context_distribution_GRCh37_6144_male.csv"
+
+    def test_underscore_heavy_ref_path_does_not_shift_the_mapping(self):
+        """The old code rewrote the path by splitting the WHOLE string on "_"
+        and replacing a fixed index; any extra underscore earlier in
+        ref_path (e.g. a conda env name) shifted that index and silently
+        corrupted the filename instead of mapping 288 -> 384."""
+        effective, path = _resolve_context_distribution_file(
+            "/opt/miniconda/envs/some_env_name/lib", "GRCh37", "288", "female",
+            bed_file=None, region=None, exome=False)
+        assert effective == "384"
+        assert path == (
+            "/opt/miniconda/envs/some_env_name/lib/context_distributions/"
+            "context_distribution_GRCh37_384_female.csv"
+        )
+
+    def test_bed_without_region_adds_bed_suffix(self):
+        _, path = _resolve_context_distribution_file(
+            "/ref", "GRCh37", "96", "female", bed_file="x.bed", region=None, exome=False)
+        assert path.endswith("_BED.csv")
+
+    def test_bed_with_region_has_no_bed_suffix(self):
+        _, path = _resolve_context_distribution_file(
+            "/ref", "GRCh37", "96", "female", bed_file="x.bed", region="1", exome=False)
+        assert path.endswith("_female.csv") and "_BED" not in path
+
+    def test_exome_adds_exome_suffix(self):
+        _, path = _resolve_context_distribution_file(
+            "/ref", "GRCh37", "96", "female", bed_file=None, region=None, exome=True)
+        assert path.endswith("_exome.csv")
+
+
+class TestEnsureContextDistributionDir:
+    def test_creates_missing_parent_directory(self, tmp_path):
+        target = tmp_path / "context_distributions" / "context_distribution_GRCh37_96_female.csv"
+        assert not target.parent.exists()
+        _ensure_context_distribution_dir(str(target))
+        assert target.parent.is_dir()
+
+    def test_is_a_noop_when_directory_already_exists(self, tmp_path):
+        target = tmp_path / "context_distributions" / "context_distribution_GRCh37_96_female.csv"
+        target.parent.mkdir(parents=True)
+        _ensure_context_distribution_dir(str(target))
+        assert target.parent.is_dir()

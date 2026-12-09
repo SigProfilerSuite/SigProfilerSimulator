@@ -105,6 +105,35 @@ def probability (chromosome=None, position=None, mutation=None, context=None, ge
 
 
 
+def _resolve_context_distribution_file(ref_path, genome, context, gender, bed_file, region, exome):
+    '''Resolve the on-disk context-distribution CSV for one context, and the
+    effective context used to generate it.
+
+    SBS288 and SBS4608 do not have their own distribution file; they reuse
+    the finer SBS384/SBS6144 one. Resolving that mapping explicitly here
+    (rather than rewriting the built path afterwards by splitting it on "_"
+    and replacing a fixed index) does not depend on how many underscores
+    happen to appear elsewhere in ref_path (for example a conda env name).
+    '''
+    effective_context = {"288": "384", "4608": "6144"}.get(context, context)
+    name = "context_distribution_" + genome + "_" + effective_context + "_" + gender
+    if bed_file:
+        if not region:
+            name += "_BED"
+    elif exome:
+        name += "_exome"
+    name += ".csv"
+    return effective_context, ref_path + "/context_distributions/" + name
+
+
+def _ensure_context_distribution_dir(nucleotide_context_file):
+    '''Create the parent context_distributions directory before writing into
+    it. A fresh MatrixGenerator reference installation does not create this
+    directory itself, so generating any missing distribution file crashes
+    with FileNotFoundError on its first run.'''
+    os.makedirs(os.path.dirname(nucleotide_context_file), exist_ok=True)
+
+
 def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, simulations=1, updating=False, bed_file=None, overlap=False, gender='female', seqInfo=False, chrom_based=False, seed_file=None, spacing=1, noisePoisson=False, noiseUniform=0, cushion=100, region=None, vcf=False, mask=None):
     '''
     contexts -> [] must be a list
@@ -321,49 +350,26 @@ def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, s
         # Esnures that the nucleotide context files are saved properly
         nucleotide_context_files = {}
         for context in contexts:
-            nucleotide_context_file = chromosome_string_path.split("/")
-            ref_path = nucleotide_context_file[:-3]
+            ref_path = chromosome_string_path.split("/")
+            ref_path = ref_path[:-3]
             ref_path = '/'.join([x for x in ref_path])
-            nucleotide_context_file = ref_path + '/context_distributions/'
-        
-            # genome_original = genome
-            # if 'havana' in genome:
-            #   genome = genome.split("_")[0]
 
-            if bed_file:
-                if region:
-                    nucleotide_context_file += "context_distribution_" + genome + "_" + context + "_" + gender + ".csv"
-                else:
-                    nucleotide_context_file += "context_distribution_" + genome + "_" + context + "_" + gender + "_BED.csv"
-            else:
-                if exome:
-                    nucleotide_context_file += "context_distribution_" + genome + "_" + context + "_" + gender + "_exome.csv"
-                else:
-                    nucleotide_context_file += "context_distribution_" + genome + "_" + context + "_" + gender + ".csv"
+            effective_context, nucleotide_context_file = _resolve_context_distribution_file(
+                ref_path, genome, context, gender, bed_file, region, exome)
 
-            if context == "288":
-                nucleotide_context_file = nucleotide_context_file.split("_")
-                nucleotide_context_file[5] = "384"
-                nucleotide_context_file = "_".join([x for x in nucleotide_context_file])
-            elif context == '4608':
-                nucleotide_context_file = nucleotide_context_file.split("_")
-                nucleotide_context_file[4] = "6144"
-                nucleotide_context_file = "_".join([x for x in nucleotide_context_file])            
             nucleotide_context_files[context] = nucleotide_context_file
             if os.path.exists(nucleotide_context_file) == True and bed and not region:
                 os.remove(nucleotide_context_file)
 
             if os.path.exists(nucleotide_context_file) == False and (context != 'INDEL' and context != 'ID' and context != 'ID415'):
                 print("     The context distribution file does not exist. This file needs to be created before simulating. This may take several hours...")
+                _ensure_context_distribution_dir(nucleotide_context_file)
                 if bed:
-                    output_file = ref_path + '/context_distributions/context_distribution_' + genome + "_" + context + "_" + gender + '_BED.csv'
-                    context_dist.context_distribution_BED(context, output_file, chromosome_string_path, chromosomes, bed, bed_file, exome, exome_file, genome, ref_path, tsb_ref, gender)
+                    context_dist.context_distribution_BED(effective_context, nucleotide_context_file, chromosome_string_path, chromosomes, bed, bed_file, exome, exome_file, genome, ref_path, tsb_ref, gender)
                 elif exome:
-                    output_file = ref_path + '/context_distributions/context_distribution_' + genome + "_" + context + "_" + gender + '_exome.csv'
-                    context_dist.context_distribution_BED(context, output_file, chromosome_string_path, chromosomes, bed, bed_file, exome, exome_file, genome, ref_dir, tsb_ref, gender)
+                    context_dist.context_distribution_BED(effective_context, nucleotide_context_file, chromosome_string_path, chromosomes, bed, bed_file, exome, exome_file, genome, ref_dir, tsb_ref, gender)
                 else:
-                    output_file = ref_path + '/context_distributions/context_distribution_' + genome + "_" + context + "_" + gender + '.csv'
-                    context_dist.context_distribution(context, output_file, chromosome_string_path, chromosomes, tsb_ref, genome)
+                    context_dist.context_distribution(effective_context, nucleotide_context_file, chromosome_string_path, chromosomes, tsb_ref, genome)
                 print("     The context distribution file has been created!")
                 if gender == 'female' or gender.upper() == 'FEMALE':
                     if "Y" in chromosomes:
