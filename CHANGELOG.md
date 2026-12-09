@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-09
+
+### Added
+
+- feat(simulator): region= simulates the chromosome's own mutation burden
+
+
+### Changed
+
+- docs(simulator): clarify that vcf=True output is not a standard VCF
+
+- docs(simulator): make BSD 2-Clause the license everywhere
+
+
+### Fixed
+
+- fix(simulator): fail loud on a missing chromosome fragment when combining
+
 ## [1.4.0] - 2026-12-09
 
 ### Changed
