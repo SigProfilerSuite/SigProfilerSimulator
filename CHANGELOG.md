@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-09
+
+### Changed
+
+- test(simulator): pin down indel counter and BED-remap edge cases
+
+- perf(simulator): represent BED-eligible positions as merged intervals
+
+
+### Fixed
+
+- fix(simulator): raise instead of silently dropping unplaced mutations
+
 ## [1.3.5] - 2026-12-09
 
 ### Fixed
