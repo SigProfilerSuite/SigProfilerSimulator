@@ -88,17 +88,32 @@ class TestMutationPreparationChromosomes:
 
 class TestMutationPreparationRegion:
     def test_tracker_holds_the_counts_of_the_region_only(self, catalogue, tmp_path):
+        """mutation_tracker gets chr1's own observed burden (the per-chromosome
+        catalogue, the same file mutation_preparation_chromosomes reads for
+        chr1), not the whole-genome total -- samples still reflects the
+        whole-genome catalogue, same as mutation_preparation_chromosomes."""
         files, log = catalogue
-        files = {"ID": str(tmp_path / "proj.ID83.all.chr1")}
         names, samples, tracker = mutation_preparation_region(files, "", "proj", log, "1")
         assert names == SAMPLES
         assert tracker["ID"]["S1"]["1:Del:C:0"] == {"1": 3}
         assert tracker["ID"]["S2"]["2:Ins:R:0"] == {"1": 2}
-        assert samples["ID"]["S1"] == {"1:Del:C:0": 3, "2:Ins:R:0": 1}
+        assert samples["ID"]["S1"] == {"1:Del:C:0": 4, "2:Ins:R:0": 3}
+
+    def test_region_without_a_chromosome_file_gets_no_counts(self, catalogue):
+        """A region with no per-chromosome catalogue of its own (no mutations
+        observed there) gets none, like mutation_preparation_chromosomes does
+        for a chromosome without a file -- it must not fall back to the
+        whole-genome total."""
+        files, log = catalogue
+        _, samples, tracker = mutation_preparation_region(files, "", "proj", log, "3")
+        assert tracker["ID"] == {}
+        assert samples["ID"]["S1"] == {"1:Del:C:0": 4, "2:Ins:R:0": 3}
 
     def test_complex_rows_are_skipped(self, tmp_path):
+        rows = [("1:Del:C:0", (1, 2)), ("complex", (7, 7))]
         path = tmp_path / "region.ID83"
-        _write(path, SAMPLES, [("1:Del:C:0", (1, 2)), ("complex", (7, 7))])
+        _write(path, SAMPLES, rows)
+        _write(tmp_path / "region.ID83.chr1", SAMPLES, rows)
         _, samples, tracker = mutation_preparation_region({"ID": str(path)}, "", "proj",
                                                           str(tmp_path / "log.txt"), "1")
         assert "complex" not in tracker["ID"]["S1"]

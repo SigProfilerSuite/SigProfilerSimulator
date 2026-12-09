@@ -20,7 +20,7 @@ Bergstrom EN, Barnes M, Martincorena I, Alexandrov LB. Generating realistic null
 
 ### License
 
-This software is copyrighted © 2020 by Erik Bergstrom, Alexandrov Lab. SigProfilerSimulator is distributed under the terms of the GNU General Public License. The software is provided in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+This software is copyrighted © 2020 by Erik Bergstrom, Alexandrov Lab. SigProfilerSimulator is distributed under the terms of the BSD 2-Clause License (see `LICENSE`). The software is provided in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
 ### Contact
 

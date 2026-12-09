@@ -87,10 +87,9 @@ class TestPreparationUnifiesTheCatalogue:
         assert tracker["ID"]["S1"]["3:Ins:R:0"] == {"1": 6}
         assert not any(":Ins:M:" in k for k in tracker["ID"]["S2"])
 
-    def test_mutation_preparation_region(self, id83, tmp_path):
-        _, log = id83
-        region_file = str(tmp_path / "proj.ID83.all.chr1")
-        _, samples, tracker = mutation_preparation_region({"ID": region_file}, "", "proj", log, "1")
+    def test_mutation_preparation_region(self, id83):
+        path, log = id83
+        _, samples, tracker = mutation_preparation_region({"ID": path}, "", "proj", log, "1")
         assert samples["ID"]["S2"]["3:Ins:R:0"] == 8
         assert tracker["ID"]["S2"]["3:Ins:R:0"] == {"1": 8}
         assert not any(":Ins:M:" in k for k in tracker["ID"]["S1"])

@@ -311,8 +311,12 @@ def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, s
             vcf_files_2 = project_path + "input/"
             parent_dir = os.getcwd()
             matrix_dir = "scripts/"
-            if chrom_based:
-                if os.path.exists (catalogue_file + '.chr1') == False:
+            if chrom_based or region:
+                # region= simulates a single chromosome using its own observed
+                # burden, the same per-chromosome catalogue chrom_based reads
+                # (mutation_preparation_region below), not the whole-genome one.
+                probe_chrom_catalogue = catalogue_file + '.chr' + (region if region else '1')
+                if os.path.exists (probe_chrom_catalogue) == False:
                     if os.path.exists (vcf_files_2) == False and len(os.listdir(vcf_files_1)) == 0:
                         print ("     Please place your vcf files for each sample into the 'references/vcf_files/[project]/' directory. Once you have done that, rerun this script.")
                     else:

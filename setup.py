@@ -15,7 +15,7 @@ def readme():
         return long_description
 
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 
 def write_version_py(filename="SigProfilerSimulator/version.py"):
@@ -47,7 +47,7 @@ setup(
     url="",
     author="Erik Bergstrom",
     author_email="ebergstr@eng.ucsd.edu",
-    license="UCSD",
+    license="BSD-2-Clause",
     packages=find_packages(),
     python_requires=">=3.9",
     install_requires=[

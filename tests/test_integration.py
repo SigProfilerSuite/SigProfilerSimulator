@@ -21,6 +21,10 @@ GENOME = "GRCh37"
 CONTEXTS = ["96"]
 SIMULATIONS = 1
 N_INPUT_MUTATIONS = 12
+# region="1" now simulates chr1's own observed burden (the per-chromosome
+# catalogue), not the whole-genome total: of the 12 input mutations, exactly
+# 2 are on chromosome 1 in tests/data/GRCh37_test.vcf.
+N_CHR1_INPUT_MUTATIONS = 2
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 VCF_PATH = os.path.join(TESTS_DIR, "data", "GRCh37_test.vcf")
@@ -492,7 +496,7 @@ class TestSimulatorMultipleSimulations:
         for fname in ("1.maf", "2.maf"):
             with open(sim_multi + fname) as f:
                 n = sum(1 for _ in f) - 1
-            assert n == N_INPUT_MUTATIONS
+            assert n == N_CHR1_INPUT_MUTATIONS
 
 
 # ─── Male gender ──────────────────────────────────────────────────────────────
@@ -525,7 +529,7 @@ class TestSimulatorMaleGender:
     def test_male_maf_has_correct_mutation_count(self, sim_male):
         with open(sim_male) as f:
             n = sum(1 for _ in f) - 1
-        assert n == N_INPUT_MUTATIONS
+        assert n == N_CHR1_INPUT_MUTATIONS
 
 
 # ─── Noise: Poisson and Uniform ───────────────────────────────────────────────
