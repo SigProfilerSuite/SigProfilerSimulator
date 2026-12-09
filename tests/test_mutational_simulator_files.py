@@ -296,9 +296,10 @@ class TestCombineSimulationFiles:
         assert not os.path.exists(maf_output_dir + "1_2.maf")
         assert not os.path.exists(maf_output_dir + "1_6.maf")
 
-    def test_missing_chrom_file_does_not_raise(self, maf_output_dir):
-        combine_simulation_files([1], maf_output_dir, ["1", "2", "6", "9"])
-        assert os.path.exists(maf_output_dir + "1.maf")
+    def test_missing_chrom_fragment_raises_naming_it(self, maf_output_dir):
+        with pytest.raises(FileNotFoundError, match="9"):
+            combine_simulation_files([1], maf_output_dir, ["1", "2", "6", "9"])
+        assert not os.path.exists(maf_output_dir + "1.maf")
 
     def test_chrom2_mutations_in_output(self, maf_output_dir):
         combine_simulation_files([1], maf_output_dir, ["1", "2", "6"])
@@ -314,6 +315,42 @@ class TestCombineSimulationFiles:
         assert "90639784" in content
         assert "14214055" in content
         assert "26072434" in content
+
+
+# ─── simulator(): a BED-ineligible chromosome still produces its fragment ──
+
+class TestBedZeroEligibilityStillCreatesFragment:
+    def test_chromosome_outside_the_bed_regions_gets_an_empty_fragment(self, tmp_path):
+        """A chromosome with no BED-eligible position has nothing to place,
+        but simulator() must still create its (empty) output fragment --
+        otherwise combine_simulation_files cannot tell "nothing eligible
+        here" apart from "a fragment never got written"."""
+        chrom_dir = tmp_path / "chroms_bed0"
+        chrom_dir.mkdir()
+        (chrom_dir / "1.txt").write_bytes(bytes([1, 3] * 50))
+        chrom_dir_str = str(chrom_dir) + "/"
+
+        bed_file = tmp_path / "other_chrom_only.bed"
+        bed_file.write_text("2\t0\t50\n")  # covers chrom "2", never chrom "1"
+
+        mutation_tracker = {"6": {"S1": {"A[C>A]A": {"1": 5}}}}
+        output_path = str(tmp_path / "out_bed0") + "/"
+
+        simulator(
+            sample_names=["S1"], mutation_tracker=mutation_tracker,
+            chromosome_string_path=chrom_dir_str, tsb_ref=TSB_REF, tsb_ref_rev=TSB_REF_REV,
+            simulation_number=2, seed=3, cushion=0, output_path=output_path,
+            updating=False, chromosomes=["1"], project="bed0demo", genome="GRCh37",
+            bed=True, bed_file=str(bed_file), contexts=["6"], overlap=False,
+            project_path=str(tmp_path) + "/", seqInfo=False,
+            log_file=str(tmp_path / "log_bed0.txt"),
+            spacing=1, noisePoisson=False, noiseUniform=0, vcf=False, mask=None,
+        )
+
+        for sim_n in (1, 2):
+            fragment = output_path + str(sim_n) + "_1.maf"
+            assert os.path.exists(fragment), "missing fragment for simulation %d" % sim_n
+            assert os.path.getsize(fragment) == 0
 
 
 # ─── simulator: indel coordinate writing ───────────────────────────────────

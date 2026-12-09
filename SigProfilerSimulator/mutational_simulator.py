@@ -127,21 +127,34 @@ def combine_simulation_files (iterations, output_path, chromosomes, samples=[], 
 							shutil.copyfileobj(fd, f)
 						os.remove(output_path + sample + "/" + sample + "_" + str(i) + "_" + chrom + ".vcf")
 
-	else:		
+	else:
 		extension = ''
 		if bed and not exome:
 			extension = "_BED"
 		for i in iterations:
-			with open(output_path + str(i) + ".maf", "w") as f:
+			combined_path = output_path + str(i) + ".maf"
+			with open(combined_path, "w") as f:
 				print ('\t'.join(["Hugo_symbol","Entrez_gene_ID","Center","Genome","Chrom","Start_position","End_position","Strand","Variant_Classification","Variant_Type", "Reference_Allele","Tumor_Seq_Allele1","Tumor_Seq_Allele2","dbSNP_RS","dbSNP_Val_Status","Tumor_Sample_Barcode", "matGenClass"]), file=f)
-			with open(output_path + str(i) + ".maf", "ab") as f:
+			missing_chroms = []
+			with open(combined_path, "ab") as f:
 				for chrom in chromosomes:
+					fragment_path = output_path + str(i) + "_" + chrom + extension + ".maf"
 					try:
-						with open(output_path + str(i) + "_" + chrom + extension + ".maf",'rb') as fd:
+						with open(fragment_path, 'rb') as fd:
 							shutil.copyfileobj(fd, f)
-						os.remove(output_path  + str(i) + "_" + chrom + extension + ".maf")
+						os.remove(fragment_path)
 					except FileNotFoundError:
-						pass
+						missing_chroms.append(chrom)
+			if missing_chroms:
+				# A missing fragment means this simulation's mutations are
+				# incomplete: never leave a combined MAF that looks finished
+				# when it is not (the vcf=True branch already fails the same
+				# way, with no try/except around its own fragment reads).
+				os.remove(combined_path)
+				raise FileNotFoundError(
+					"simulation %s: missing chromosome fragment(s) %s -- the combined MAF was not written"
+					% (i, ", ".join(missing_chroms))
+				)
 
 def chrom_proportions (chrom_path, genome, chromosomes):
 	'''
@@ -1194,26 +1207,33 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 				sample_path = sample_path + sample + "/"
 
 			while(simulations > 0):
-				
+
 				# Saves an unaltered chromosome, so that future updating of mutations
 				# does not affect additional simulations.
 				sequence = initial_seq.copy() if updating else initial_seq
-				if bed:
-					location_range = len(chrom_range)
-					if location_range == 0:
-						break
-				else:
-					location_range = len(sequence)
-				recorded_positions = set()
 
-				# Creates the output path if it does not already exist.  
+				# Creates the output path if it does not already exist.
 				if not os.path.exists(output_path):
-					os.makedirs(output_path)  
+					os.makedirs(output_path)
 
 				if vcf:
 					outputFile = ''.join([sample_path,sample,"_",str(simulations),"_",chrom,".vcf"])
 				else:
 					outputFile = ''.join([sample_path,str(simulations),"_",chrom,".maf"])
+
+				if bed:
+					location_range = len(chrom_range)
+					if location_range == 0:
+						# No BED/exome-eligible positions on this chromosome: nothing to
+						# place for any context. Still create the (empty) fragment, so a
+						# fragment that never gets created always means a real failure
+						# downstream (combine_simulation_files), never "nothing eligible here".
+						open(outputFile, "a").close()
+						simulations -= 1
+						continue
+				else:
+					location_range = len(sequence)
+				recorded_positions = set()
 
 				with open(outputFile, "a", 10000000) as out_vcf:
 					for context in contexts:
