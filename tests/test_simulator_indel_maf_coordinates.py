@@ -35,8 +35,11 @@ TSB_REF_REV = {'N': {'A': 0, 'C': 1, 'G': 2, 'T': 3, 'N': 16},
 
 CHROM = "1"
 SAMPLE = "S1"
-CHROM_LENGTH = 9000
-N_REGION_END = 4500  # [0, 4500) untranscribed (N, bytes 0-3); [4500, 9000) bidirectional (B, bytes 12-15)
+# Large enough that a rare motif -- a length-4 repeat observed exactly twice,
+# among the many indel classes _id83_classes() requests -- actually occurs
+# somewhere on this random chromosome instead of only by luck.
+CHROM_LENGTH = 40000
+N_REGION_END = 20000  # [0, N_REGION_END) untranscribed (N, bytes 0-3); the rest bidirectional (B, bytes 12-15)
 
 
 def _id83_classes():

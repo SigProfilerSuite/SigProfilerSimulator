@@ -90,13 +90,23 @@ def _classes_written(rows):
 class TestMicrohomologyDeletionsAndInsertionsShareAKey:
     """B:2:Del:M:1 and B:2:Ins:M:1 map to the same indel_types key ('21MB')."""
 
-    def test_exhausting_the_deletions_does_not_raise_and_every_deletion_is_placed(
+    def test_exhausting_the_deletions_places_them_then_raises_on_the_stuck_insertion(
             self, tmp_path, tsb_setup):
-        # The TSB branch has no placement code for microhomology insertions, so the insertion
-        # class below is never written and the simulator gives up on it after 1,000,000 draws
-        # (~25 s): this test is slow on purpose, it needs that key to stay in indel_types.
+        # The TSB branch has no placement code for microhomology insertions, so the
+        # insertion class below can never be written. The deletion classes still get
+        # placed in full first (they share the indel_types key with the insertion
+        # but are matched and removed from it independently); only once the budget
+        # for the now Ins-only key is exhausted (~25 s: this test is slow on purpose)
+        # does simulator() raise, naming the insertion as the shortfall.
         classes = ["B:1:Del:C:0", "B:2:Del:M:1", "B:2:Ins:M:1"]
-        rows = _simulate(tmp_path, tsb_setup, classes, 3)
+        with pytest.raises(RuntimeError) as excinfo:
+            _simulate(tmp_path, tsb_setup, classes, 3)
+        message = str(excinfo.value)
+        assert "B:2:Ins:M:1: requested=3, placed=0, failed=3" in message, message
+
+        maf_path = str(tmp_path / "out_maf") + "/1_" + CHROM + ".maf"
+        with open(maf_path) as f:
+            rows = [line.rstrip("\n").split("\t") for line in f if line.strip()]
         written = _classes_written(rows)
         assert written.count("B:2:Del:M:1") == 3, written
         assert written.count("B:1:Del:C:0") == 3, written

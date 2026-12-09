@@ -495,12 +495,18 @@ class TestSpacingAndOverlapEnforcement:
 
     def test_dbs_second_base_is_reserved(self, tmp_path):
         """A DBS's second base must be reserved so a later event (here an
-        SBS6 at spacing=0) cannot land on it."""
+        SBS6 at spacing=0) cannot land on it. A second, far-away 'C' gives
+        the SBS6 event somewhere else it can actually go, so the requested
+        mutations stay placeable; without it, the DBS's second base would be
+        the chromosome's only 'C' and the SBS6 would have nowhere to land at
+        all, which the reservation under test cannot be told apart from."""
         length = 60
         anchor = 30
+        other_c = 5
         pattern = bytearray([3]) * length  # all 'T'
         pattern[anchor] = 0      # 'A' (ref base of the DBS)
-        pattern[anchor + 1] = 1  # 'C' (2nd DBS base; the ONLY 'C' in the chromosome)
+        pattern[anchor + 1] = 1  # 'C' (2nd DBS base, reserved)
+        pattern[other_c] = 1     # 'C' (the SBS6's only other option)
         chrom_dir = _write_chrom(tmp_path, bytes(pattern))
 
         mutation_tracker = {
@@ -513,10 +519,12 @@ class TestSpacingAndOverlapEnforcement:
         snp_rows = [r for r in rows if r[9] == "SNP"]
 
         assert len(dbs_rows) == 1
+        assert len(snp_rows) == 1
         dbs_pos = int(dbs_rows[0][5])
-        assert not snp_rows, (
-            "an SBS6 event was placed on the DBS's reserved second base: "
-            "DBS at %r, SBS6 rows %r" % (dbs_pos, snp_rows)
+        snp_pos = int(snp_rows[0][5])
+        assert snp_pos != dbs_pos + 1, (
+            "the SBS6 event was placed on the DBS's reserved second base: "
+            "DBS at %r, SBS6 at %r" % (dbs_pos, snp_pos)
         )
 
 
@@ -764,7 +772,16 @@ class TestSimulatorLocalRNG:
         global random/np.random state: two runs with the same `seed` but a
         different global state beforehand must produce byte-identical output."""
         length = 2000
-        pattern = bytes([1, 3] * (length // 2))  # alternating 'C'/'T'
+        # A perfectly alternating 'C'/'T' chromosome makes every length-2
+        # window an exact tandem repeat; placement tries the longest
+        # requested length first regardless of which mutation it belongs to,
+        # so a saturated repeat count there aborts the search before the
+        # length-1 classes below ever get a chance. A plain random 4-letter
+        # sequence (same style as tests/test_simulator_bed_indels.py's
+        # fixture, seeded independently of the global state this test varies)
+        # avoids that trap while staying deterministic across both runs.
+        fixture_rng = random.Random(1)
+        pattern = bytes(fixture_rng.randint(0, 3) for _ in range(length))
         chrom_dir = tmp_path / "chroms6"
         chrom_dir.mkdir()
         (chrom_dir / "1.txt").write_bytes(pattern)
