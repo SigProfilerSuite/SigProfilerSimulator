@@ -56,7 +56,7 @@ Then call the function with the required parameters:
 | `chrom_based` | Boolean | Normalize mutation burden on a per-chromosome basis. Recommended when using the output as background model for [SigProfilerClusters][2]. Default: `False` |
 | `gender` | String | Determines whether the Y chromosome is included. Accepted values: `"female"` (default, Y excluded), `"male"` (Y included) |
 | `bed_file` | String | Path to a BED file to restrict simulations to user-defined genomic regions. Default: `None` |
-| `vcf` | Boolean | Output simulated mutations as VCF files. When `False`, output is in MAF format. Default: `False` |
+| `vcf` | Boolean | Output simulated mutations as `.vcf`-named files in a custom tabular layout, not a standards-compliant VCF (see the Output page). When `False`, output is in MAF format. Default: `False` |
 | `seqInfo` | Boolean | Save the sequence context information for each simulated mutation. Default: `False` |
 | `seed_file` | String | Path to a file containing seeds for reproducible simulations. Default: `None` |
 | `noisePoisson` | Boolean | Add Poisson-distributed noise to the simulated mutations. Default: `False` |

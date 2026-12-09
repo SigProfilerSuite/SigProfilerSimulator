@@ -65,7 +65,7 @@ MAF files contain the following 17 columns:
 
 ### VCF format ###
 
-When `vcf=True`, a separate subdirectory is created per sample within the output folder. Each subdirectory contains one VCF file per simulation:
+When `vcf=True`, a separate subdirectory is created per sample within the output folder. Each subdirectory contains one `.vcf`-named file per simulation:
 
 ```
 [project]_simulations_[genome]_[contexts]/
@@ -77,6 +77,21 @@ When `vcf=True`, a separate subdirectory is created per sample within the output
     ├── [sample_2]_1.vcf
     └── ...
 ```
+
+**These files are not standards-compliant VCF.** They use the `.vcf` extension and a header starting with `#`, but the column set and meaning are specific to SigProfilerSimulator, not the [VCFv4 specification](https://samtools.github.io/hts-specs/VCFv4.3.pdf) -- there is no `##fileformat` line, and tools that expect real VCF (`bcftools`, `pysam`, IGV, etc.) will not read these files correctly. Treat the `.vcf` extension as a naming convention for this tabular format, not a format guarantee.
+
+| Column | Description |
+|--------|-------------|
+| `#Chrom` | Chromosome |
+| `Pos` | Mutation position (1-based) |
+| `Sample` | Sample identifier |
+| `Ref` | Reference base(s) |
+| `Alt` | Alternate base(s) |
+| `.` | Unused placeholder |
+| `Simulations` | Literal label (always `Simulations`) |
+| `Genome` | Reference genome used |
+| `matGenClass` | Mutational context classification |
+| `Strand` | Genomic strand |
 
 ## Log Files ##
 
