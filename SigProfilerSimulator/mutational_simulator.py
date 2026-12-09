@@ -293,12 +293,158 @@ def remove_indel_type (indel_types, key, kind):
 		del indel_types[key]
 
 
+def indel_partition (indel_key):
+	'''
+	Classifies a mutationsCount INDEL key ("length:Ins/Del:subtype:repeats",
+	optionally prefixed with a transcription bias as "bias:length:Ins/Del:subtype:repeats")
+	into the data structure that is responsible for placing it.
+
+	Returns 'zero_repeat' for 0-repeat insertions (handled by indel_types_O),
+	'microhomology' for microhomology insertions (handled by indel_types_M),
+	or 'main' for everything else (handled by indel_types).
+	'''
+	parts = indel_key.split(':')
+	if len(parts) == 5:
+		parts = parts[1:]
+	length, kind, subtype, repeats = parts
+	if repeats == '0' and kind == 'Ins':
+		return 'zero_repeat'
+	if kind == 'Ins' and subtype == 'M':
+		return 'microhomology'
+	return 'main'
+
+
+def drop_unplaced_counts (source, failed):
+	'''
+	Moves every remaining count out of `source` (a mutationsCount-shaped dict)
+	into `failed`, so a give-up that abandons `source` still keeps track of
+	what it could not place instead of letting the counts vanish.
+	'''
+	for key, count in source.items():
+		failed[key] = failed.get(key, 0) + count
+	source.clear()
+
+
+def drop_unplaced_partition_counts (mutationsCount, failed, partitions):
+	'''
+	Like drop_unplaced_counts, but only for the subset of mutationsCount that
+	belongs to the given indel_types partition(s) ('main', 'microhomology'
+	and/or 'zero_repeat' -- see indel_partition) -- used when only that
+	partition's own data structure is being abandoned, so the other
+	partitions keep their own remaining chances. `partitions` is a single
+	partition name or an iterable of them: the TSB (sim == 9) branch has no
+	separate data structure for microhomology insertions, so its 'main'
+	data structure (indel_types[tsb_type]) carries both partitions at once.
+	'''
+	if isinstance(partitions, str):
+		partitions = (partitions,)
+	for key in list(mutationsCount):
+		if indel_partition(key) in partitions:
+			failed[key] = failed.get(key, 0) + mutationsCount.pop(key)
+
+
+def placement_shortfall_message (sample, chrom, simulations, context, requested, failed):
+	'''
+	Builds the message for the RuntimeError raised when simulator() could not
+	place every requested mutation for one sample/chromosome/simulation/context
+	combination. Reports requested/placed/failed per mutation type that came
+	up short.
+	'''
+	breakdown = ", ".join(
+		"%s: requested=%d, placed=%d, failed=%d" % (
+			key, requested.get(key, 0), requested.get(key, 0) - failed[key], failed[key]
+		)
+		for key in sorted(failed)
+	)
+	return (
+		"simulator() could not place every requested mutation for sample=%s chrom=%s "
+		"simulations=%s context=%s (%s)" % (sample, chrom, simulations, context, breakdown)
+	)
+
+
+class MergedRanges:
+	'''
+	A read-only, list-like view over the integer positions covered by a set
+	of merged half-open intervals: supports len(), indexing, iteration and
+	equality exactly like the flat position list it replaces, but stores only
+	the O(number of intervals) endpoints instead of one Python int per
+	covered base -- needed for large BED regions (a whole-exome BED can cover
+	tens of millions of bases) where materializing every position exhausts
+	memory and is slow to build.
+
+	`intervals` must be a list of non-overlapping, non-adjacent (start, end)
+	pairs (end exclusive), sorted by start -- see merge_intervals().
+	'''
+
+	def __init__ (self, intervals):
+		self.intervals = intervals
+		self._cum = []
+		total = 0
+		for start, end in intervals:
+			total += end - start
+			self._cum.append(total)
+
+	def __len__ (self):
+		return self._cum[-1] if self._cum else 0
+
+	def __getitem__ (self, index):
+		length = len(self)
+		if index < 0:
+			index += length
+		if index < 0 or index >= length:
+			raise IndexError("MergedRanges index out of range")
+		k = bisect.bisect_right(self._cum, index)
+		start, _ = self.intervals[k]
+		preceding = self._cum[k-1] if k > 0 else 0
+		return start + (index - preceding)
+
+	def __iter__ (self):
+		for start, end in self.intervals:
+			for position in range(start, end):
+				yield position
+
+	def __eq__ (self, other):
+		return list(self) == list(other)
+
+	def __repr__ (self):
+		return "MergedRanges(%r)" % (self.intervals,)
+
+	def clipped (self, limit):
+		'''
+		Returns a new MergedRanges with every position >= limit removed
+		(intervals are sorted by start, so nothing past the first interval
+		that starts at or beyond limit can qualify).
+		'''
+		trimmed = []
+		for start, end in self.intervals:
+			if start >= limit:
+				break
+			trimmed.append((start, min(end, limit)))
+		return MergedRanges(trimmed)
+
+
+def merge_intervals (raw_ranges):
+	'''
+	Sorts (start, end) half-open integer ranges by start and merges every
+	pair that overlaps or touches end-to-end, so the result is the same set
+	of covered positions as the unmerged input, with the fewest possible
+	non-overlapping intervals.
+	'''
+	merged = []
+	for start, end in sorted(raw_ranges):
+		if merged and start <= merged[-1][1]:
+			merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+		else:
+			merged.append((start, end))
+	return merged
+
+
 def bed_ranges (chrom_sim, bed_file, cushion):
 	'''
-	Returns a list containing the positions corresponding with the desired
-	ranges from the BED file provided by the user. The ranges are extended by
-	cushion bases on both sides, the same definition SigProfilerMatrixGenerator
-	uses to decide whether a mutation falls inside an exome or BED region.
+	Returns the positions corresponding with the desired ranges from the BED
+	file provided by the user. The ranges are extended by cushion bases on
+	both sides, the same definition SigProfilerMatrixGenerator uses to decide
+	whether a mutation falls inside an exome or BED region.
 
 	Parameters:
 		  chrom_sim  -> chromosome of interest
@@ -306,11 +452,13 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 			cushion  -> bases added on each side of every range
 
 	Returns:
-		chrom_range  -> a list with all positions that fall within the 
-						desired ranges for a given chromosome.
+		chrom_range  -> a MergedRanges with all positions that fall within
+						the desired ranges for a given chromosome (behaves
+						like the sorted, deduplicated list of positions it
+						represents: len(), indexing, iteration, equality).
 	'''
 
-	chrom_range = []
+	raw_ranges = []
 	with open(bed_file) as f:
 		for lines in f:
 			line = lines.strip()
@@ -333,12 +481,9 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 			# cushion extends the region on both sides, as in SigProfilerMatrixGenerator,
 			# which counts a mutation as inside when start - cushion <= position <= end + cushion.
 			# Eligible coordinates are [start-cushion, end+cushion), never below 0.
-			for i in range (max(0, start-cushion), end+cushion, 1):
-				chrom_range.append(i)
+			raw_ranges.append((max(0, start-cushion), end+cushion))
 
-	# Sorts and returns the list in case the BED file was not sorted previously
-	chrom_range = sorted(set(chrom_range))
-	return(chrom_range)
+	return MergedRanges(merge_intervals(raw_ranges))
 
 
 def build_id83_chrom_catalogues (catalogue_file, project_path, chromosomes):
@@ -990,7 +1135,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 				initial_seq = list(initial_seq)
 		if bed:
 			# The extended regions can run past the end of the chromosome
-			chrom_range = [position for position in chrom_range if position < len(initial_seq)]
+			chrom_range = chrom_range.clipped(len(initial_seq))
 				
 		# Collect mask probabilities
 		maskRanges = None
@@ -1145,6 +1290,12 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 							if mutationsCount[nuc] == 0:
 								del mutationsCount[nuc]
 
+						# Snapshot of what this context actually asked for, and an
+						# accumulator for whatever ends up abandoned below, so a
+						# shortfall can be reported instead of silently dropped.
+						requested = dict(mutationsCount)
+						failed = {}
+
 						nuc_keys = list(mutationsCount.keys())
 						base_keys = []
 
@@ -1197,6 +1348,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									if u > 1000000:
 										# logging.info(sample + " " + mutationsCount)
 										print (sample, mutationsCount, chrom)
+										drop_unplaced_partition_counts(mutationsCount, failed, 'main')
 										indel_types = {}
 										u = 0
 
@@ -1320,7 +1472,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														break
 
 													# Reassigns the original naming convention for the INDEL and writes it to the output file
-													complete_indel = mainType[0] + ':Del:' + subType + ':' + mainType[1]
+													complete_indel = str(i) + ':Del:' + subType + ':' + str(repeat_count+repeat_count_ins)
 													seq_final = ''
 													for r in range (random_number-1,i+random_number,1):
 														seq_final += tsb_ref[sequence[r]][1]
@@ -1367,7 +1519,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														break
 
 													#Reassigns the original naming convention for the INDEL and writes it to the output file
-													complete_indel = mainType_ins[0] + ':Ins:' + subType + ':' + mainType_ins[1]
+													complete_indel = str(i) + ':Ins:' + subType + ':' + str(repeat_count+1+repeat_count_ins)
 													potential_sequence = ''
 													for r in range(random_number, random_number+i,1):
 														potential_sequence += tsb_ref[sequence[r]][1]
@@ -1396,11 +1548,12 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 													# Remove one mutation count for the current INDEL and update all relevant data structures
 													try:
 														mutationsCount[complete_indel] -= 1
-														# print(chrom, mutationsCount)
 														u = 0
-													except:
-														sys.stderr.write(f"{mainType_ins} {complete_indel} {indel_types} {mutationsCount}\n")
-														print(mainType_ins, complete_indel, indel_types, mutationsCount)
+													except KeyError:
+														# complete_indel was never registered under this exact key;
+														# count it as a failed placement instead of crashing.
+														failed[complete_indel] = failed.get(complete_indel, 0) + 1
+														break
 													if mutationsCount[complete_indel] == 0:
 														del mutationsCount[complete_indel]
 														indel_lengths.remove(int(mainType_ins[0]))
@@ -1594,137 +1747,141 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														break
 
 
-								# Simuales all micro-homology insertion mutations
-								for indels_M in indel_types_M:
+								# Simulates each remaining microhomology insertion type with its own
+								# retry budget, the same convention used by every other indel/SNV/DBS
+								# placement loop in this function.
+								while (any(indel_types_M) == True):
 									if u > 1000000:
 										print (sample, mutationsCount, chrom)
+										drop_unplaced_partition_counts(mutationsCount, failed, 'microhomology')
 										indel_types_M = {}
 										u = 0
-									# Randomly chooses a location on the current chromosome
-									if maskRanges:
-										weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
-										random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
-									else:
-										random_number = fastrand.pcg32bounded(location_range)
-									if bed:
-										random_number = chrom_range[random_number]
-									u += 1
+									for indels_M in list(indel_types_M):
+										# Randomly chooses a location on the current chromosome
+										if maskRanges:
+											weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
+											random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
+										else:
+											random_number = fastrand.pcg32bounded(location_range)
+										if bed:
+											random_number = chrom_range[random_number]
+										u += 1
 
-									# Assigns the original naming convention
-									complete_indel = indels_M[0] + ':Ins:' + indels_M[2] + ':' + indels_M[1]
+										# Assigns the original naming convention
+										complete_indel = indels_M[0] + ':Ins:' + indels_M[2] + ':' + indels_M[1]
 									
-									# Pulls the sequence of bases out for the current insertion homology
-									# equal to the length of the homology
-									M_length = int(indels_M[0])
-									if int(indels_M[0]) == 5 and int(indels_M[1]) == 5:
-										M_length = 6
+										# Pulls the sequence of bases out for the current insertion homology
+										# equal to the length of the homology
+										M_length = int(indels_M[0])
+										if int(indels_M[0]) == 5 and int(indels_M[1]) == 5:
+											M_length = 6
 
-									potential_sequence = ''
-									for r in range (random_number, random_number + int(indels_M[1]), 1):
-										if r > len(sequence):
-											break
-										potential_sequence += tsb_ref[sequence[r]][1]
-
-									if not bool(re.match("^[CT]*$", inDel)) and not bool(re.match("^[GA]*$", inDel)):
-										bias = 'Q'
-										strand = "Q"
-									else:
-										if bool(re.match("^[GA]*$", inDel)):
-											strand = "-"
-										bias = tsb_ref[sequence[random_number]][0]
-
-									# Esnures that the region is known
-									if 'N' not in potential_sequence:
-										
-										# Saves the potential reverese homology sequence for reference. 
-										reverse_homology = ''
-										for r in range (random_number-int(indels_M[1]), random_number, 1):
+										potential_sequence = ''
+										for r in range (random_number, random_number + int(indels_M[1]), 1):
 											if r > len(sequence):
 												break
-											reverse_homology += tsb_ref[sequence[r]][1]
-										remaining_sequence = ''
+											potential_sequence += tsb_ref[sequence[r]][1]
 
-										# Adds random bases to the end of the micro-homology, ensuring
-										# that the added bases don't exceed the desired homology length
-										for m in range (0, M_length-int(indels_M[1])-1, 1):
-											while len(remaining_sequence) != 1:
-												new_base = random_base(0,3,prng=prng)
-												if new_base != tsb_ref[sequence[random_number+int(indels_M[1])]][1]:
-													remaining_sequence += new_base
-											potential_sequence += new_base#random_base(0,3)
+										if not bool(re.match("^[CT]*$", inDel)) and not bool(re.match("^[GA]*$", inDel)):
+											bias = 'Q'
+											strand = "Q"
+										else:
+											if bool(re.match("^[GA]*$", inDel)):
+												strand = "-"
+											bias = tsb_ref[sequence[random_number]][0]
 
-
-										# Adds random bases until the desired insertion length is met,
-										# without introducing reverse homology
-										while len(potential_sequence) != M_length:
-											last_base = random_base(0,3,prng=prng)
-											if last_base != reverse_homology[-1]:
-												potential_sequence += last_base
-
-										# Prints the insertion micro-hommology if the insertion length is correct and the homology matches are correct
-										seq = ''
-										try:
-											for r in range(random_number-int(indels_M[1]),random_number,1):
+										# Esnures that the region is known
+										if 'N' not in potential_sequence:
+										
+											# Saves the potential reverese homology sequence for reference. 
+											reverse_homology = ''
+											for r in range (random_number-int(indels_M[1]), random_number, 1):
 												if r > len(sequence):
 													break
-												seq += tsb_ref[sequence[r]][1]
-											seq2 = ''
-											for r in range (random_number+M_length+int(indels_M[1]),random_number+M_length+(2*int(indels_M[1])), 1):
-												if r > len(sequence):
-													break
-												seq2 += tsb_ref[sequence[r]][1]
-											seq3 = ''
-											for r in range(random_number,random_number+int(indels_M[1])+1,1):
-												if r > len(sequence):
-													break
-												seq3 += tsb_ref[sequence[r]][1]
-										except:
-											break
+												reverse_homology += tsb_ref[sequence[r]][1]
+											remaining_sequence = ''
 
-										if seq != potential_sequence[-int(indels_M[1]):] and seq2 != potential_sequence[:int(indels_M[1])] and seq3 != potential_sequence[:int(indels_M[1])+1]:
-											if not overlap:
-												for p in range(random_number, random_number+M_length+1, 1):
-													if p in recorded_positions:
-														stop_flag = True
-											if stop_flag:
+											# Adds random bases to the end of the micro-homology, ensuring
+											# that the added bases don't exceed the desired homology length
+											for m in range (0, M_length-int(indels_M[1])-1, 1):
+												while len(remaining_sequence) != 1:
+													new_base = random_base(0,3,prng=prng)
+													if new_base != tsb_ref[sequence[random_number+int(indels_M[1])]][1]:
+														remaining_sequence += new_base
+												potential_sequence += new_base#random_base(0,3)
+
+
+											# Adds random bases until the desired insertion length is met,
+											# without introducing reverse homology
+											while len(potential_sequence) != M_length:
+												last_base = random_base(0,3,prng=prng)
+												if last_base != reverse_homology[-1]:
+													potential_sequence += last_base
+
+											# Prints the insertion micro-hommology if the insertion length is correct and the homology matches are correct
+											seq = ''
+											try:
+												for r in range(random_number-int(indels_M[1]),random_number,1):
+													if r > len(sequence):
+														break
+													seq += tsb_ref[sequence[r]][1]
+												seq2 = ''
+												for r in range (random_number+M_length+int(indels_M[1]),random_number+M_length+(2*int(indels_M[1])), 1):
+													if r > len(sequence):
+														break
+													seq2 += tsb_ref[sequence[r]][1]
+												seq3 = ''
+												for r in range(random_number,random_number+int(indels_M[1])+1,1):
+													if r > len(sequence):
+														break
+													seq3 += tsb_ref[sequence[r]][1]
+											except:
 												break
 
-											if vcf:
-												print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", tsb_ref[sequence[random_number-1]][1],"\t",tsb_ref[sequence[random_number-1]][1]+potential_sequence,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
-											else:
-												print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
-											
-											if seqInfo:
-												print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
-											
-											if not overlap:
-												for z in range (random_number-1, random_number+M_length+1,1):
-													recorded_positions.add(z)
+											if seq != potential_sequence[-int(indels_M[1]):] and seq2 != potential_sequence[:int(indels_M[1])] and seq3 != potential_sequence[:int(indels_M[1])+1]:
+												if not overlap:
+													for p in range(random_number, random_number+M_length+1, 1):
+														if p in recorded_positions:
+															stop_flag = True
+												if stop_flag:
+													break
 
-											# Remove one mutation count for the current INDEL and update all relevant data structures
-											mutationsCount[complete_indel] -= 1
-											u = 0
-											if mutationsCount[complete_indel] == 0:
-												del mutationsCount[complete_indel]
-												indel_lengths.remove(M_length)
-												repeat_lengths.remove(int(indels_M[1]))
-												del indel_types_M[indels_M]
-											# Updates the chromosome with the current INDEL if desired
-											if updating:
-												sequence = update_chromosome(sequence, random_number, sequence[random_number:int(indels_M[0])+random_number], 'Ins')
-												location_range = len(sequence)
-											break
+												if vcf:
+													print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", tsb_ref[sequence[random_number-1]][1],"\t",tsb_ref[sequence[random_number-1]][1]+potential_sequence,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
+												else:
+													print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+											
+												if seqInfo:
+													print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
+											
+												if not overlap:
+													for z in range (random_number-1, random_number+M_length+1,1):
+														recorded_positions.add(z)
+
+												# Remove one mutation count for the current INDEL and update all relevant data structures
+												mutationsCount[complete_indel] -= 1
+												u = 0
+												if mutationsCount[complete_indel] == 0:
+													del mutationsCount[complete_indel]
+													indel_lengths.remove(M_length)
+													repeat_lengths.remove(int(indels_M[1]))
+													del indel_types_M[indels_M]
+												# Updates the chromosome with the current INDEL if desired
+												if updating:
+													sequence = update_chromosome(sequence, random_number, sequence[random_number:int(indels_M[0])+random_number], 'Ins')
+													location_range = len(sequence)
+												break
 
 
 								# Simulates the insertion INDELs that have 0 repeats
 								if not any(indel_types_O):
-									mutationsCount = {}
+									drop_unplaced_counts(mutationsCount, failed)
 								while (any(indel_types_O) == True):
 									if u > 1000000:
 										# logging.info(sample + " " + mutationsCount)
 										print (sample, mutationsCount, chrom)
 										indel_types_O = {}
-										mutationsCount = {}
+										drop_unplaced_counts(mutationsCount, failed)
 										u = 0
 									# Randomly chooses a location on the current chromosome
 									if maskRanges:
@@ -1745,7 +1902,12 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									elif tsb_ref[sequence[random_number]][1] == 'G' or tsb_ref[sequence[random_number]][1] == 'C':
 										subType = 'C'
 									else:
-										break
+										strand = "Q"
+										# Neither T/A nor G/C: no real subtype to report. Keep
+										# retrying (like the TSB branch) instead of abandoning
+										# the whole loop; None never matches a real indels_O
+										# subtype, so length-1 INDELs here are simply skipped.
+										subType = None
 
 									stop_flag = False
 									for indels_O in indel_types_O:
@@ -1876,6 +2038,11 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									while (any(indel_types[tsb_type])) == True:
 										if u > 1000000:
 											# print(indel_types[tsb_type])
+											# The TSB branch has no placement code for microhomology
+											# insertions, so they are registered here too (there is no
+											# separate indel_types_M for TSB) and must be accounted for
+											# the same way as the regular types sharing this giveup.
+											drop_unplaced_partition_counts(mutationsCountTSB[tsb_type], failed, ('main', 'microhomology'))
 											indel_types[tsb_type] = {}
 											u = 0
 
@@ -2036,7 +2203,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 															break
 
 														# Reassigns the original naming convention for the INDEL and writes it to the output file
-														complete_indel = mainType[-1] + ':' +mainType[0] + ':Del:' + subType + ':' + mainType[1]
+														complete_indel = bias + ':' + str(i) + ':Del:' + subType + ':' + str(repeat_count+repeat_count_ins)
 														seq_final = ''
 														for r in range (random_number-1,i+random_number,1):
 															seq_final += tsb_ref[sequence[r]][1]
@@ -2084,7 +2251,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 															break
 
 														#Reassigns the original naming convention for the INDEL and writes it to the output file
-														complete_indel = mainType[-1] + ':' + mainType_ins[0] + ':Ins:' + subType + ':' + mainType_ins[1]
+														complete_indel = bias + ':' + str(i) + ':Ins:' + subType + ':' + str(repeat_count+1+repeat_count_ins)
 														potential_sequence = ''
 														for r in range(random_number, random_number+i,1):
 															potential_sequence += tsb_ref[sequence[r]][1]
@@ -2112,11 +2279,12 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														# Remove one mutation count for the current INDEL and update all relevant data structures
 														try:
 															mutationsCountTSB[tsb_type][complete_indel] -= 1
-															# print(chrom, tsb_type, mutationsCountTSB[tsb_type])
 															u = 0
-														except:
-															sys.stderr.write(f"{mainType_ins} {complete_indel} {indel_types[tsb_type]} {mutationsCountTSB}\n")
-															# print(mainType_ins, complete_indel, indel_types[tsb_type], mutationsCountTSB)
+														except KeyError:
+															# complete_indel was never registered under this exact key;
+															# count it as a failed placement instead of crashing.
+															failed[complete_indel] = failed.get(complete_indel, 0) + 1
+															break
 														if mutationsCountTSB[tsb_type][complete_indel] == 0:
 															del mutationsCountTSB[tsb_type][complete_indel]
 															indel_lengths[tsb_type].remove(int(mainType_ins[0]))
@@ -2308,11 +2476,11 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 
 									# Simulates the insertion INDELs that have 0 repeats
 									if not any(indel_types_O[tsb_type]):
-										mutationsCountTSB[tsb_type] = {}
+										drop_unplaced_counts(mutationsCountTSB[tsb_type], failed)
 									while (any(indel_types_O[tsb_type]) == True):
 										if u > 1000000:
 											indel_types_O[tsb_type] = {}
-											mutationsCountTSB[tsb_type] = {}
+											drop_unplaced_counts(mutationsCountTSB[tsb_type], failed)
 											u = 0
 										# Randomly chooses a location on the current chromosome
 										if not bed:
@@ -2487,7 +2655,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 								# 			left_over_mutations[sample][simulations] = {context:mutationsCount}
 								# 		else:
 								# 			left_over_mutations[sample][simulations][context] = mutationsCount
-									mutationsCount = {}
+									drop_unplaced_counts(mutationsCount, failed)
 
 								# For DINUC context: organizes nucleotide references
 								if sim == 5:
@@ -2863,6 +3031,11 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										new_bases = ''.join([tsb_ref_rev[bias][base] for base in bases])
 										sequence = update_chromosome(sequence, random_number, new_bases, context_up)
 										location_range = len(sequence)
+
+						# A context that still has unplaced counts after every give-up
+						# path ran means some requested mutations were never placed.
+						if failed:
+							raise RuntimeError(placement_shortfall_message(sample, chrom, simulations, context, requested, failed))
 							
 
 				simulations -= 1
@@ -2875,6 +3048,32 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 		print("Chromosome " + chrom + " done", file=out_log)
 		out_log.close()
 		print("         Chromosome " + chrom + " done")
+
+	# A call to simulator() can defer unplaced mutations from one chromosome
+	# to a later one (see left_over_mutations above); anything still sitting
+	# there once every chromosome has been processed was never actually
+	# placed and must be reported, not silently dropped.
+	unresolved = []
+	for sample in left_over_mutations:
+		for simulations in left_over_mutations[sample]:
+			for context in left_over_mutations[sample][simulations]:
+				leftover_counts = {
+					nuc: count for nuc, count in left_over_mutations[sample][simulations][context].items()
+					if count
+				}
+				if leftover_counts:
+					unresolved.append((sample, simulations, context, leftover_counts))
+	if unresolved:
+		details = "; ".join(
+			"sample=%s simulations=%s context=%s (%s)" % (
+				sample, simulations, context,
+				", ".join("%s: failed=%d" % (nuc, count) for nuc, count in sorted(leftover_counts.items()))
+			)
+			for sample, simulations, context, leftover_counts in unresolved
+		)
+		raise RuntimeError(
+			"simulator() finished with deferred mutations that were never placed on any chromosome: %s" % details
+		)
 
 	return(chrom)
 	

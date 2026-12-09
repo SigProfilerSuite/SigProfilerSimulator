@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from SigProfilerSimulator.mutational_simulator import (
     bed_ranges,
+    MergedRanges,
     chrom_proportions,
     chrom_proportions_BED,
     combine_simulation_files,
@@ -153,6 +154,31 @@ class TestBedRanges:
         result = bed_ranges("1", str(p), cushion=0)
         expected = sorted(set(range(100, 103)) | set(range(200, 203)))
         assert sorted(result) == expected
+
+    def test_large_region_uses_one_interval_not_one_object_per_base(self, tmp_path):
+        """A region covering millions of bases must still be represented by
+        a handful of intervals, not one Python int per covered position --
+        the whole point of not materializing the position list."""
+        p = tmp_path / "large.bed"
+        p.write_text("1\t0\t10000000\n")
+        result = bed_ranges("1", str(p), cushion=0)
+        assert isinstance(result, MergedRanges)
+        assert len(result.intervals) == 1
+        assert len(result) == 10000000
+        assert result[0] == 0
+        assert result[9999999] == 9999999
+        with pytest.raises(IndexError):
+            result[10000000]
+
+    def test_indexing_matches_the_merged_interval_boundary(self, tmp_path):
+        """Two disjoint regions stay as two intervals; indexing across the
+        boundary between them must land on the right side of the gap."""
+        p = tmp_path / "two_intervals.bed"
+        p.write_text("1\t100\t105\n1\t200\t210\n")
+        result = bed_ranges("1", str(p), cushion=0)
+        assert len(result.intervals) == 2
+        assert len(result) == 5 + 10
+        assert [result[i] for i in range(len(result))] == list(range(100, 105)) + list(range(200, 210))
 
 
 # ─── chrom_proportions_BED ────────────────────────────────────────────────────
@@ -495,12 +521,18 @@ class TestSpacingAndOverlapEnforcement:
 
     def test_dbs_second_base_is_reserved(self, tmp_path):
         """A DBS's second base must be reserved so a later event (here an
-        SBS6 at spacing=0) cannot land on it."""
+        SBS6 at spacing=0) cannot land on it. A second, far-away 'C' gives
+        the SBS6 event somewhere else it can actually go, so the requested
+        mutations stay placeable; without it, the DBS's second base would be
+        the chromosome's only 'C' and the SBS6 would have nowhere to land at
+        all, which the reservation under test cannot be told apart from."""
         length = 60
         anchor = 30
+        other_c = 5
         pattern = bytearray([3]) * length  # all 'T'
         pattern[anchor] = 0      # 'A' (ref base of the DBS)
-        pattern[anchor + 1] = 1  # 'C' (2nd DBS base; the ONLY 'C' in the chromosome)
+        pattern[anchor + 1] = 1  # 'C' (2nd DBS base, reserved)
+        pattern[other_c] = 1     # 'C' (the SBS6's only other option)
         chrom_dir = _write_chrom(tmp_path, bytes(pattern))
 
         mutation_tracker = {
@@ -513,10 +545,12 @@ class TestSpacingAndOverlapEnforcement:
         snp_rows = [r for r in rows if r[9] == "SNP"]
 
         assert len(dbs_rows) == 1
+        assert len(snp_rows) == 1
         dbs_pos = int(dbs_rows[0][5])
-        assert not snp_rows, (
-            "an SBS6 event was placed on the DBS's reserved second base: "
-            "DBS at %r, SBS6 rows %r" % (dbs_pos, snp_rows)
+        snp_pos = int(snp_rows[0][5])
+        assert snp_pos != dbs_pos + 1, (
+            "the SBS6 event was placed on the DBS's reserved second base: "
+            "DBS at %r, SBS6 at %r" % (dbs_pos, snp_pos)
         )
 
 
@@ -764,7 +798,16 @@ class TestSimulatorLocalRNG:
         global random/np.random state: two runs with the same `seed` but a
         different global state beforehand must produce byte-identical output."""
         length = 2000
-        pattern = bytes([1, 3] * (length // 2))  # alternating 'C'/'T'
+        # A perfectly alternating 'C'/'T' chromosome makes every length-2
+        # window an exact tandem repeat; placement tries the longest
+        # requested length first regardless of which mutation it belongs to,
+        # so a saturated repeat count there aborts the search before the
+        # length-1 classes below ever get a chance. A plain random 4-letter
+        # sequence (same style as tests/test_simulator_bed_indels.py's
+        # fixture, seeded independently of the global state this test varies)
+        # avoids that trap while staying deterministic across both runs.
+        fixture_rng = random.Random(1)
+        pattern = bytes(fixture_rng.randint(0, 3) for _ in range(length))
         chrom_dir = tmp_path / "chroms6"
         chrom_dir.mkdir()
         (chrom_dir / "1.txt").write_bytes(pattern)
