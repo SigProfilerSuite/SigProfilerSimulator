@@ -15,7 +15,7 @@ def readme():
         return long_description
 
 
-VERSION = "1.3.2"
+VERSION = "1.3.4"
 
 
 def write_version_py(filename="SigProfilerSimulator/version.py"):

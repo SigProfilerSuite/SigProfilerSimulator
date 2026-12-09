@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-01
+
+### Changed
+
+- test(simulator): add characterization tests for the mutation_preparation functions
+
+- test(simulator): do not use python -P in the hash-seed reproducibility tests
+
+
+### Fixed
+
+- fix(simulator): stop microhomology deletions failing on a shared TSB key
+
+- fix(simulator): size the overlap check of TSB zero-repeat insertions by their length
+
+- fix(simulator): count insertions by microhomology as zero-repeat insertions, as SPMG does
+
+- fix(simulator): repeat the mask draw when it has no overlap with the TSB ranges
+
+- fix(simulator): draw the remaining random values from the seeded local generators
+
+## [1.3.3] - 2026-12-01
+
+### Changed
+
+- test(simulator): cover indel MAF coordinates in every output branch
+
+- test(simulator): cover the console traceback when a run fails
+
+
+### Fixed
+
+- fix(simulator): write indel MAF Start/End_position as POS + 1
+
+- fix(simulator): rebuild per-chromosome ID83 matrices for exome/BED and fail clearly
+
+- fix(simulator): place BED/exome insertions inside the regions
+
+- fix(simulator)!: extend BED/exome regions by the cushion, as SPMG does
+
 ## [1.3.2] - 2026-11-23
 
 ### Changed

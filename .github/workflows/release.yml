@@ -7,6 +7,11 @@ on:
     branches:
       - master
 
+# One release at a time; a second merge waits instead of racing the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     if: github.event.pull_request.merged == true
@@ -19,9 +24,12 @@ jobs:
       version: ${{ steps.get_version.outputs.VERSION }}
 
     steps:
+      # Check out the tip of master, not the PR merge ref, so that the
+      # CHANGELOG commit below is always a fast-forward of master.
       - name: Checkout repo
         uses: actions/checkout@v6
         with:
+          ref: master
           fetch-depth: 0
 
       - name: Set up Python
@@ -76,6 +84,7 @@ jobs:
             git-cliff --unreleased --tag "v$VERSION" --prepend CHANGELOG.md
           fi
 
+      # master must accept direct pushes from github-actions (no branch protection).
       - name: Commit and push CHANGELOG.md
         run: |
           git config user.name "github-actions"
@@ -104,7 +113,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.get_version.outputs.VERSION }}
           body_path: RELEASE_NOTES.md
@@ -117,44 +126,32 @@ jobs:
 
     permissions:
       contents: write
-      pull-requests: write
 
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
         with:
+          ref: master
           fetch-depth: 0
 
-      - name: Check whether dev is already up to date
-        id: check
-        run: |
-          git fetch origin master dev
-          if git merge-base --is-ancestor origin/master origin/dev; then
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-            echo "dev already contains master; nothing to sync."
-          else
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Merge master into a sync branch off dev
-        if: steps.check.outputs.needed == 'true'
+      # Fast-forwards dev to master when dev has not moved since the release PR
+      # (dev == master); otherwise creates one merge commit (dev 1 ahead).
+      # dev must accept direct pushes from github-actions (no branch protection).
+      # A merge conflict fails the job on purpose: it needs a human.
+      - name: Sync master into dev
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git checkout -b sync/master-into-dev-${{ github.run_id }} origin/dev
-          git merge origin/master --no-edit
-
-      - name: Push sync branch
-        if: steps.check.outputs.needed == 'true'
-        run: git push origin sync/master-into-dev-${{ github.run_id }}
-
-      - name: Open PR into dev
-        if: steps.check.outputs.needed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-        run: |
-          gh pr create \
-            --base dev \
-            --head sync/master-into-dev-${{ github.run_id }} \
-            --title "chore: sync master into dev after v${{ needs.release.outputs.version }}" \
-            --body "Automated sync of \`master\` into \`dev\` after release v${{ needs.release.outputs.version }}."
+          for i in 1 2 3; do
+            git fetch origin master dev
+            if git merge-base --is-ancestor origin/master origin/dev; then
+              echo "dev already contains master; nothing to sync."
+              exit 0
+            fi
+            git checkout -B dev origin/dev
+            git merge origin/master --no-edit
+            git push origin dev && exit 0
+            echo "Push to dev rejected (attempt $i, dev moved); retrying..."
+            sleep 5
+          done
+          exit 1

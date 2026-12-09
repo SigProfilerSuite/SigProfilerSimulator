@@ -267,25 +267,43 @@ def random_base (limit_start, limit_end, prng=None):
 	draw = prng.randint if prng is not None else random.randint
 	return (('ATCG')[draw(limit_start,limit_end)])
 
-def random_base_sub (bases):
+def random_base_sub (bases, prng=None):
 	'''
 	Returns a random nucleotide.
 
-	Inputs: None
+	Inputs: prng -> optional random.Random to draw from; the global random state if omitted
 
 	Returns: A, C, G, or T
 	'''
 
-	return ((bases)[random.randint(0, len(bases)-1)])
+	draw = prng.randint if prng is not None else random.randint
+	return ((bases)[draw(0, len(bases)-1)])
+
+def remove_indel_type (indel_types, key, kind):
+	'''
+	Removes one consumed indel kind ('Del' or 'Ins') from indel_types[key].
+
+	A deletion and an insertion of the same length, repeats, type and bias share one
+	key, so the key holds both kinds. Remove the kind that was placed (not simply the
+	first element) and drop the key only when no kind is left.
+	'''
+	if len(indel_types[key]) > 1:
+		indel_types[key].remove(kind)
+	else:
+		del indel_types[key]
+
 
 def bed_ranges (chrom_sim, bed_file, cushion):
 	'''
 	Returns a list containing the positions corresponding with the desired
-	ranges from the BED file provided by the user.
+	ranges from the BED file provided by the user. The ranges are extended by
+	cushion bases on both sides, the same definition SigProfilerMatrixGenerator
+	uses to decide whether a mutation falls inside an exome or BED region.
 
 	Parameters:
 		  chrom_sim  -> chromosome of interest
 		   bed_file  -> input file that contains the desired ranges
+			cushion  -> bases added on each side of every range
 
 	Returns:
 		chrom_range  -> a list with all positions that fall within the 
@@ -312,14 +330,132 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 			start = int(fields[1])
 			end = int(fields[2])
 
-			# cushion excludes edge bases from the eligible range rather than
-			# expanding it: eligible coordinates are [start+cushion, end-cushion)
-			for i in range (start+cushion, end-cushion, 1):
+			# cushion extends the region on both sides, as in SigProfilerMatrixGenerator,
+			# which counts a mutation as inside when start - cushion <= position <= end + cushion.
+			# Eligible coordinates are [start-cushion, end+cushion), never below 0.
+			for i in range (max(0, start-cushion), end+cushion, 1):
 				chrom_range.append(i)
 
 	# Sorts and returns the list in case the BED file was not sorted previously
 	chrom_range = sorted(set(chrom_range))
 	return(chrom_range)
+
+
+def build_id83_chrom_catalogues (catalogue_file, project_path, chromosomes):
+	'''
+	Creates the per-chromosome ID83 matrices (<catalogue_file>.chr<N>) from the seqinfo
+	files that SigProfilerMatrixGenerator writes (output/vcf_files/ID/<chr>_seqinfo.txt).
+
+	SigProfilerMatrixGenerator writes the per-chromosome ID83 matrix only for the
+	unrestricted genome, not with exome or a BED file. Every seqinfo line holds the
+	ID415 class of one indel (e.g. 'T:1:Del:T:5'); the ID83 class is the same without
+	the leading strand label ('1:Del:T:5').
+
+	Parameters:
+		catalogue_file  -> the global ID83 matrix; its header and row order are kept
+		  project_path  -> project folder that contains output/vcf_files/ID/
+			chromosomes  -> chromosomes to build matrices for
+
+	Existing per-chromosome files are not overwritten, and chromosomes without
+	seqinfo (or without indels) are skipped.
+
+	Returns:
+		created  -> number of per-chromosome files written
+	'''
+	seqinfo_dir = os.path.join(project_path, "output", "vcf_files", "ID")
+	with open(catalogue_file) as f:
+		header = f.readline().rstrip("\n").split("\t")
+		rows = [l.split("\t", 1)[0] for l in f if l.strip()]
+	samples = header[1:]
+	created = 0
+	for chrom in chromosomes:
+		seqinfo = os.path.join(seqinfo_dir, chrom + "_seqinfo.txt")
+		if not os.path.exists(seqinfo) or os.path.exists(catalogue_file + ".chr" + chrom):
+			continue
+		counts = {}
+		with open(seqinfo) as f:
+			for line in f:
+				cols = line.rstrip("\n").split("\t")
+				if len(cols) < 4:
+					continue
+				indel_class = cols[3].split(":", 1)[1] if cols[3][:2] in ("N:", "T:", "U:", "B:", "Q:") else cols[3]
+				key = (indel_class, cols[0])
+				counts[key] = counts.get(key, 0) + 1
+		if not counts:
+			continue
+		with open(catalogue_file + ".chr" + chrom, "w") as out:
+			out.write("\t".join(header) + "\n")
+			for row in rows:
+				out.write("\t".join([row] + [str(counts.get((row, sample), 0)) for sample in samples]) + "\n")
+		created += 1
+	return created
+
+
+def check_chrom_catalogues (mutation_tracker, catalogue_files):
+	'''
+	Raises a ValueError if a context has no per-chromosome mutation matrix at all.
+	Without it the tracker of that context is empty and the simulation would fail
+	later with 'Sample larger than population or is negative'.
+	'''
+	for context in mutation_tracker:
+		if not mutation_tracker[context]:
+			raise ValueError("No per-chromosome mutation matrix was found for context '" + str(context) +
+				"' (expected files like '" + str(catalogue_files[context]) + ".chr<N>'). "
+				"Cannot simulate in chrom_based mode without them.")
+
+
+def unify_microhomology_insertions (counts):
+	'''
+	Returns a copy of counts in which every insertion by microhomology is counted as an
+	insertion with 0 repeats, the way SigProfilerMatrixGenerator labels them.
+
+	SigProfilerMatrixGenerator runs with limited_indel = True, so an insertion with
+	microhomology gets the key 'L:Ins:R:0' (ID83) or '<bias>:L:Ins:R:0' (ID415) and its
+	matrices never hold an 'Ins:M' class. A catalogue that does carry them (for example one
+	not written by SigProfilerMatrixGenerator) would otherwise lose those mutations: the
+	simulator has no working placement for them.
+
+	Parameters:
+		counts  -> dictionary {class: count} or {class: {chromosome: count}}
+
+	Returns:
+		unified  -> the same structure; the counts of the classes that collapse into one
+					key are added
+	'''
+	unified = {}
+	for key, value in counts.items():
+		parts = key.split(':')
+		if len(parts) >= 4 and parts[-3] == 'Ins' and parts[-2] == 'M':
+			parts[-2] = 'R'
+			parts[-1] = '0'
+			key = ':'.join(parts)
+		if isinstance(value, dict):
+			merged = unified.setdefault(key, {})
+			for chrom, number in value.items():
+				merged[chrom] = merged.get(chrom, 0) + number
+		else:
+			unified[key] = unified.get(key, 0) + value
+	return unified
+
+
+def unify_catalogue_microhomology (samples, mutation_tracker, out):
+	'''
+	Applies unify_microhomology_insertions to the counts read from the catalogues, in place,
+	and notes it in the log when a catalogue had insertions by microhomology.
+	'''
+	found = False
+	for data in (samples, mutation_tracker):
+		if not data:
+			continue
+		for context in data:
+			for sample in data[context]:
+				if any(':Ins:M:' in key for key in data[context][sample]):
+					found = True
+					data[context][sample] = unify_microhomology_insertions(data[context][sample])
+	if found:
+		message = "Insertions by microhomology (Ins:M) were counted as insertions with 0 repeats (Ins:R:0), as SigProfilerMatrixGenerator does."
+		print(message, file=out)
+		print(message)
 
 
 def mutation_preparation_chromosomes (catalogue_files, matrix_path, chromosomes, project, log_file):
@@ -381,6 +517,7 @@ def mutation_preparation_chromosomes (catalogue_files, matrix_path, chromosomes,
 						sample_index += 1  
 
 
+	unify_catalogue_microhomology(samples, mutation_tracker, out)
 	sample_names = list(dict.fromkeys(sample_names))
 	print("Files successfully read and mutations collected. Mutation assignment starting now.", file=out)
 	print("Files successfully read and mutations collected. Mutation assignment starting now.")
@@ -443,6 +580,7 @@ def mutation_preparation_region(catalogue_files, matrix_path, project, log_file,
 					sample_index += 1  
 
 
+	unify_catalogue_microhomology(samples, mutation_tracker, out)
 	sample_names = list(dict.fromkeys(sample_names))
 	print("Files successfully read and mutations collected. Mutation assignment starting now.", file=out)
 	print("Files successfully read and mutations collected. Mutation assignment starting now.")
@@ -501,6 +639,7 @@ def mutation_preparation (catalogue_files, log_file):
 						samples[context][sample][nuc] = int(mutCount)
 					sample_index += 1  
 
+	unify_catalogue_microhomology(samples, None, out)
 	sample_names = list(dict.fromkeys(sample_names))
 	print("Files successfully read and mutations collected. Mutation assignment starting now.", file=out)
 	print("Files successfully read and mutations collected. Mutation assignment starting now.")
@@ -849,6 +988,9 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 			initial_seq = f.read().strip()
 			if updating:
 				initial_seq = list(initial_seq)
+		if bed:
+			# The extended regions can run past the end of the chromosome
+			chrom_range = [position for position in chrom_range if position < len(initial_seq)]
 				
 		# Collect mask probabilities
 		maskRanges = None
@@ -1186,7 +1328,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 													if vcf:
 														print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t",seq_final,"\t",tsb_ref[sequence[random_number-1]][1],"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 													else:
-														print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations),complete_indel]), file=out_vcf)
+														print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations),complete_indel]), file=out_vcf)
 
 
 													if seqInfo:
@@ -1236,7 +1378,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 													if vcf:
 														print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t",tsb_ref[sequence[random_number-1]][1],"\t",seq_final,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 													else:
-														print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",seq_final,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+														print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",seq_final,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 
 													if seqInfo:
 														print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -1344,7 +1486,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														if vcf:
 															print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", seq_final,"\t",tsb_ref[sequence[random_number-1]][1],"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 														else:
-															print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+															print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 														
 														if seqInfo:
 															print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -1424,7 +1566,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														if vcf:
 															print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", seq_final,"\t",tsb_ref[sequence[random_number-1]][1],"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 														else:
-															print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+															print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 										
 														if seqInfo:
 															print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -1460,10 +1602,12 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										u = 0
 									# Randomly chooses a location on the current chromosome
 									if maskRanges:
-										weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+										weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 										random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 									else:
 										random_number = fastrand.pcg32bounded(location_range)
+									if bed:
+										random_number = chrom_range[random_number]
 									u += 1
 
 									# Assigns the original naming convention
@@ -1504,7 +1648,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										# that the added bases don't exceed the desired homology length
 										for m in range (0, M_length-int(indels_M[1])-1, 1):
 											while len(remaining_sequence) != 1:
-												new_base = random_base(0,3)
+												new_base = random_base(0,3,prng=prng)
 												if new_base != tsb_ref[sequence[random_number+int(indels_M[1])]][1]:
 													remaining_sequence += new_base
 											potential_sequence += new_base#random_base(0,3)
@@ -1513,7 +1657,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										# Adds random bases until the desired insertion length is met,
 										# without introducing reverse homology
 										while len(potential_sequence) != M_length:
-											last_base = random_base(0,3)
+											last_base = random_base(0,3,prng=prng)
 											if last_base != reverse_homology[-1]:
 												potential_sequence += last_base
 
@@ -1548,7 +1692,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											if vcf:
 												print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", tsb_ref[sequence[random_number-1]][1],"\t",tsb_ref[sequence[random_number-1]][1]+potential_sequence,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 											else:
-												print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+												print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 											
 											if seqInfo:
 												print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -1588,6 +1732,8 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 									else:
 										random_number = fastrand.pcg32bounded(location_range)
+									if bed:
+										random_number = chrom_range[random_number]
 									if random_number in recorded_positions and not overlap:
 										continue
 									u += 1
@@ -1660,7 +1806,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 												if vcf:
 													print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", tsb_ref[sequence[random_number-1]][1],"\t",tsb_ref[sequence[random_number-1]][1]+potential_sequence,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 												else:
-													print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+													print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 												if seqInfo:
 													print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
 												if not overlap:
@@ -1739,8 +1885,11 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											if tsb_type != 'Q':
 												location_range = chrom_bias_lengths[tsb_type][-1]
 												if maskRanges:	
-													weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+													weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 													possibleRanges = intersections([[weighted_range[0], weighted_range[1] + weighted_range[0]]], chrom_bias[tsb_type])
+													if not possibleRanges:
+														# The mask range falls only on regions of another transcription bias
+														continue
 													random_range = possibleRanges[fastrand.pcg32bounded(len(possibleRanges))]
 													try:
 														random_number = fastrand.pcg32bounded(random_range[1]-random_range[0]) + random_range[0]
@@ -1752,7 +1901,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 													random_number = (chrom_bias_lengths[tsb_type][specific_range] - random_range) + chrom_bias[tsb_type][specific_range][0]
 											else:
 												if maskRanges:
-													weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+													weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 													random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 												else:												
 													random_number = fastrand.pcg32bounded(location_range)
@@ -1895,7 +2044,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														if vcf:
 															print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", seq_final,"\t",tsb_ref[sequence[random_number-1]][1],"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 														else:
-															print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations),complete_indel]), file=out_vcf)
+															print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations),complete_indel]), file=out_vcf)
 
 														if seqInfo:
 															print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -1946,7 +2095,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 														if vcf:
 															print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", tsb_ref[sequence[random_number-1]][1],"\t",seq_final,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 														else:	
-															print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",seq_final,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+															print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",seq_final,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 
 														if seqInfo:
 															print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -2035,7 +2184,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 
 													# Checks to see if the forward homology is desired and that the reverse
 													# homology equals 0. 
-													if mainType1 in indel_types[tsb_type] and homology_size2 == 0:
+													if mainType1 in indel_types[tsb_type] and 'Del' in indel_types[tsb_type][mainType1] and homology_size2 == 0:
 
 															if not overlap:
 																for p in range(random_number, random_number+i, 1):
@@ -2055,7 +2204,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 															if vcf:
 																print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", seq_final,"\t",tsb_ref[sequence[random_number-1]][1],"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 															else:
-																print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+																print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 															
 															if seqInfo:
 																print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -2076,10 +2225,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 																del mutationsCountTSB[tsb_type][complete_indel]
 																indel_lengths[tsb_type].remove(i)
 																repeat_lengths[tsb_type].remove(homology_size1)
-																if len(indel_types[tsb_type][mainType1]) > 1:
-																	del indel_types[tsb_type][mainType1][0]
-																else:
-																	del indel_types[tsb_type][mainType1]
+																remove_indel_type(indel_types[tsb_type], mainType1, 'Del')
 															break
 
 
@@ -2130,7 +2276,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 															if vcf:
 																print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", seq_final,"\t",tsb_ref[sequence[random_number-1]][1],"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 															else:	
-																print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+																print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",seq_final,".",tsb_ref[sequence[random_number-1]][1],".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 											
 															if seqInfo:
 																print(''.join([sample, "\t",chrom,  "\t", str(random_number),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -2214,13 +2360,13 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											potential_sequence = ''
 											if int(indels_O[0]) == 1:
 												if tsb_ref[sequence[random_number]][1] == 'T':
-													potential_sequence += random_base_sub('ACG')
+													potential_sequence += random_base_sub('ACG', prng=prng)
 												elif tsb_ref[sequence[random_number]][1] == 'A':
-													potential_sequence += random_base_sub('TCG')
+													potential_sequence += random_base_sub('TCG', prng=prng)
 												elif tsb_ref[sequence[random_number]][1] == 'C':
-													potential_sequence += random_base_sub('ATG')												
+													potential_sequence += random_base_sub('ATG', prng=prng)												
 												else:
-													potential_sequence += random_base_sub('ACT')
+													potential_sequence += random_base_sub('ACT', prng=prng)
 
 												if potential_sequence != indels_O[2] and revcompl(potential_sequence) != indels_O[2]:
 													continue
@@ -2228,7 +2374,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											# INDEL length
 											else:
 												for m in range (0, int(indels_O[0]), 1):
-													potential_sequence += random_base(0,3)
+													potential_sequence += random_base(0,3,prng=prng)
 
 											if bias != 'N':
 												if not bool(re.match("^[CT]*$", potential_sequence)) and not bool(re.match("^[GA]*$", potential_sequence)):
@@ -2258,7 +2404,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 											if "N" not in seq:
 												if seq2 != potential_sequence and seq != potential_sequence:
 													if not overlap:
-														for p in range(random_number, random_number+i, 1):
+														for p in range(random_number, random_number+int(indels_O[0])+1, 1):
 															if p in recorded_positions:
 																stop_flag = True
 													if stop_flag:
@@ -2270,7 +2416,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 													if vcf:
 														print (''.join([chrom,"\t",str(random_number),"\t",sample,"\t", tsb_ref[sequence[random_number-1]][1],"\t",tsb_ref[sequence[random_number-1]][1]+potential_sequence,"\t.\tSimulations\t",genome,"\t",complete_indel,"\t",strand]), file=out_vcf)
 													else:	
-														print ('\t'.join([".",".","sims",genome,chrom,str(random_number),str(random_number),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
+														print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),strand,".","ID",tsb_ref[sequence[random_number-1]][1],".",tsb_ref[sequence[random_number-1]][1]+potential_sequence,".\t.",sample+"_"+str(simulations), complete_indel]), file=out_vcf)
 													
 													if seqInfo:
 														print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",complete_indel, "\t", strand + "1"]), file=outSeq)
@@ -2317,7 +2463,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 
 								# Picks a random location to throw a mutation limited to the
 								if maskRanges:
-									weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+									weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 									random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 								else:
 									random_number = fastrand.pcg32bounded(location_range)
@@ -2529,7 +2675,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 										if tsb_type != 'Q':
 											location_range = chrom_bias_lengths[tsb_type][-1]
 											if maskRanges:	
-												weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+												weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 												possibleRanges = intersections([[weighted_range[0], weighted_range[1] + weighted_range[0]]], chrom_bias[tsb_type])
 												random_range = possibleRanges[fastrand.pcg32bounded(len(possibleRanges))]
 												random_number = fastrand.pcg32bounded(random_range[1]-random_range[0]) + random_range[0]
@@ -2539,7 +2685,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 												random_number = (chrom_bias_lengths[tsb_type][specific_range] - random_range) + chrom_bias[tsb_type][specific_range][0]
 										else:
 											if maskRanges:
-												weighted_range = maskRanges[np.random.choice(len(maskRanges), p=maskProbs)]
+												weighted_range = maskRanges[rng.choice(len(maskRanges), p=maskProbs)]
 												random_number = fastrand.pcg32bounded(weighted_range[1]) + weighted_range[0]
 											else:
 												location_range = len(sequence)
@@ -2583,7 +2729,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									# nuc_bias = tsb_type
 									nuc_bias = tsb_ref[sequence[random_number]][0]
 									if ('288' in contexts or '4608' in contexts) and nuc_bias == 'B':
-										nuc_bias = random.choice(('T', 'U'))
+										nuc_bias = prng.choice(('T', 'U'))
 
 
 									if sim == 8:
