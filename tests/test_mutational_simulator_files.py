@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from SigProfilerSimulator.mutational_simulator import (
     bed_ranges,
+    MergedRanges,
     chrom_proportions,
     chrom_proportions_BED,
     combine_simulation_files,
@@ -153,6 +154,31 @@ class TestBedRanges:
         result = bed_ranges("1", str(p), cushion=0)
         expected = sorted(set(range(100, 103)) | set(range(200, 203)))
         assert sorted(result) == expected
+
+    def test_large_region_uses_one_interval_not_one_object_per_base(self, tmp_path):
+        """A region covering millions of bases must still be represented by
+        a handful of intervals, not one Python int per covered position --
+        the whole point of not materializing the position list."""
+        p = tmp_path / "large.bed"
+        p.write_text("1\t0\t10000000\n")
+        result = bed_ranges("1", str(p), cushion=0)
+        assert isinstance(result, MergedRanges)
+        assert len(result.intervals) == 1
+        assert len(result) == 10000000
+        assert result[0] == 0
+        assert result[9999999] == 9999999
+        with pytest.raises(IndexError):
+            result[10000000]
+
+    def test_indexing_matches_the_merged_interval_boundary(self, tmp_path):
+        """Two disjoint regions stay as two intervals; indexing across the
+        boundary between them must land on the right side of the gap."""
+        p = tmp_path / "two_intervals.bed"
+        p.write_text("1\t100\t105\n1\t200\t210\n")
+        result = bed_ranges("1", str(p), cushion=0)
+        assert len(result.intervals) == 2
+        assert len(result) == 5 + 10
+        assert [result[i] for i in range(len(result))] == list(range(100, 105)) + list(range(200, 210))
 
 
 # ─── chrom_proportions_BED ────────────────────────────────────────────────────

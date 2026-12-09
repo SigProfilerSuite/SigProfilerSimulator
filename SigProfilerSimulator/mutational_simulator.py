@@ -362,12 +362,89 @@ def placement_shortfall_message (sample, chrom, simulations, context, requested,
 	)
 
 
+class MergedRanges:
+	'''
+	A read-only, list-like view over the integer positions covered by a set
+	of merged half-open intervals: supports len(), indexing, iteration and
+	equality exactly like the flat position list it replaces, but stores only
+	the O(number of intervals) endpoints instead of one Python int per
+	covered base -- needed for large BED regions (a whole-exome BED can cover
+	tens of millions of bases) where materializing every position exhausts
+	memory and is slow to build.
+
+	`intervals` must be a list of non-overlapping, non-adjacent (start, end)
+	pairs (end exclusive), sorted by start -- see merge_intervals().
+	'''
+
+	def __init__ (self, intervals):
+		self.intervals = intervals
+		self._cum = []
+		total = 0
+		for start, end in intervals:
+			total += end - start
+			self._cum.append(total)
+
+	def __len__ (self):
+		return self._cum[-1] if self._cum else 0
+
+	def __getitem__ (self, index):
+		length = len(self)
+		if index < 0:
+			index += length
+		if index < 0 or index >= length:
+			raise IndexError("MergedRanges index out of range")
+		k = bisect.bisect_right(self._cum, index)
+		start, _ = self.intervals[k]
+		preceding = self._cum[k-1] if k > 0 else 0
+		return start + (index - preceding)
+
+	def __iter__ (self):
+		for start, end in self.intervals:
+			for position in range(start, end):
+				yield position
+
+	def __eq__ (self, other):
+		return list(self) == list(other)
+
+	def __repr__ (self):
+		return "MergedRanges(%r)" % (self.intervals,)
+
+	def clipped (self, limit):
+		'''
+		Returns a new MergedRanges with every position >= limit removed
+		(intervals are sorted by start, so nothing past the first interval
+		that starts at or beyond limit can qualify).
+		'''
+		trimmed = []
+		for start, end in self.intervals:
+			if start >= limit:
+				break
+			trimmed.append((start, min(end, limit)))
+		return MergedRanges(trimmed)
+
+
+def merge_intervals (raw_ranges):
+	'''
+	Sorts (start, end) half-open integer ranges by start and merges every
+	pair that overlaps or touches end-to-end, so the result is the same set
+	of covered positions as the unmerged input, with the fewest possible
+	non-overlapping intervals.
+	'''
+	merged = []
+	for start, end in sorted(raw_ranges):
+		if merged and start <= merged[-1][1]:
+			merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+		else:
+			merged.append((start, end))
+	return merged
+
+
 def bed_ranges (chrom_sim, bed_file, cushion):
 	'''
-	Returns a list containing the positions corresponding with the desired
-	ranges from the BED file provided by the user. The ranges are extended by
-	cushion bases on both sides, the same definition SigProfilerMatrixGenerator
-	uses to decide whether a mutation falls inside an exome or BED region.
+	Returns the positions corresponding with the desired ranges from the BED
+	file provided by the user. The ranges are extended by cushion bases on
+	both sides, the same definition SigProfilerMatrixGenerator uses to decide
+	whether a mutation falls inside an exome or BED region.
 
 	Parameters:
 		  chrom_sim  -> chromosome of interest
@@ -375,11 +452,13 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 			cushion  -> bases added on each side of every range
 
 	Returns:
-		chrom_range  -> a list with all positions that fall within the 
-						desired ranges for a given chromosome.
+		chrom_range  -> a MergedRanges with all positions that fall within
+						the desired ranges for a given chromosome (behaves
+						like the sorted, deduplicated list of positions it
+						represents: len(), indexing, iteration, equality).
 	'''
 
-	chrom_range = []
+	raw_ranges = []
 	with open(bed_file) as f:
 		for lines in f:
 			line = lines.strip()
@@ -402,12 +481,9 @@ def bed_ranges (chrom_sim, bed_file, cushion):
 			# cushion extends the region on both sides, as in SigProfilerMatrixGenerator,
 			# which counts a mutation as inside when start - cushion <= position <= end + cushion.
 			# Eligible coordinates are [start-cushion, end+cushion), never below 0.
-			for i in range (max(0, start-cushion), end+cushion, 1):
-				chrom_range.append(i)
+			raw_ranges.append((max(0, start-cushion), end+cushion))
 
-	# Sorts and returns the list in case the BED file was not sorted previously
-	chrom_range = sorted(set(chrom_range))
-	return(chrom_range)
+	return MergedRanges(merge_intervals(raw_ranges))
 
 
 def build_id83_chrom_catalogues (catalogue_file, project_path, chromosomes):
@@ -1059,7 +1135,7 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 				initial_seq = list(initial_seq)
 		if bed:
 			# The extended regions can run past the end of the chromosome
-			chrom_range = [position for position in chrom_range if position < len(initial_seq)]
+			chrom_range = chrom_range.clipped(len(initial_seq))
 				
 		# Collect mask probabilities
 		maskRanges = None
