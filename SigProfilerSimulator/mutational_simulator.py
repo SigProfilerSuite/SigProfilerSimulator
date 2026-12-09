@@ -712,7 +712,16 @@ def mutation_preparation_region(catalogue_files, matrix_path, project, log_file,
 					else:
 						samples[context][sample][nuc] = int(mutCount)
 					sample_index += 1  
-		with open(catalogue_files[context]) as f:
+		# The counts used for placement are this region's own observed burden
+		# (the per-chromosome catalogue MatrixGenerator writes for chrom_based
+		# output), not the whole-genome total read above -- otherwise every
+		# mutation observed across the whole genome would be placed onto this
+		# one region alone. A region with no catalogue of its own (e.g. no
+		# mutations observed there) simply gets none, like mutation_preparation_chromosomes.
+		region_catalogue = catalogue_files[context] + ".chr" + region
+		if not os.path.exists(region_catalogue):
+			continue
+		with open(region_catalogue) as f:
 			next(f)
 			for lines in f:
 				line = lines.strip().split()
@@ -725,17 +734,13 @@ def mutation_preparation_region(catalogue_files, matrix_path, project, log_file,
 					mutCount = int(line[sample_index])
 					if sample not in mutation_tracker[context]:
 						mutation_tracker[context][sample] = {nuc:{}}
-						# for chromo in chromosomes:
-							# mutation_tracker[context][sample][nuc][chromo] = 0
 						mutation_tracker[context][sample][nuc][region] = int(mutCount)
 					else:
 						if nuc not in mutation_tracker[context][sample]:
 							mutation_tracker[context][sample][nuc] = {}
-							# for chromo in chromosomes:
-								# mutation_tracker[context][sample][nuc][chromo] = 0
 
 						mutation_tracker[context][sample][nuc][region] = int(mutCount)
-					sample_index += 1  
+					sample_index += 1
 
 
 	unify_catalogue_microhomology(samples, mutation_tracker, out)
