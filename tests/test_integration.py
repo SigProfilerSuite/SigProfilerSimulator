@@ -553,6 +553,29 @@ def sim_noise_poisson():
 
 
 @pytest.fixture(scope="module")
+def sim_noise_poisson_many():
+    """Same as sim_noise_poisson, but with enough replicates that the check for
+    "noise produced at least one mutation" does not depend on one exact seed:
+    chromosome 1's observed burden here is only N_CHR1_INPUT_MUTATIONS, so a
+    single Poisson draw can plausibly land on all-zero for one replicate."""
+    project_path = _setup_project(VCF_PATH)
+    try:
+        matGen.SigProfilerMatrixGeneratorFunc(PROJECT, GENOME, project_path, plot=False)
+        n_replicates = 20
+        SigProfilerSimulator(PROJECT, project_path, GENOME, CONTEXTS,
+                             simulations=n_replicates, region="1",
+                             noisePoisson=True, seed_file=SEED_FILE)
+        context_str = "_".join(CONTEXTS)
+        out_dir = (
+            f"{project_path}output/simulations/"
+            f"{PROJECT}_simulations_{GENOME}_{context_str}/"
+        )
+        yield out_dir, n_replicates
+    finally:
+        shutil.rmtree(project_path, ignore_errors=True)
+
+
+@pytest.fixture(scope="module")
 def sim_noise_uniform():
     project_path = _setup_project(VCF_PATH)
     try:
@@ -575,10 +598,13 @@ class TestSimulatorNoise:
     def test_poisson_noise_maf_created(self, sim_noise_poisson):
         assert os.path.exists(sim_noise_poisson)
 
-    def test_poisson_noise_maf_has_mutations(self, sim_noise_poisson):
-        with open(sim_noise_poisson) as f:
-            n = sum(1 for _ in f) - 1
-        assert n > 0
+    def test_poisson_noise_maf_has_mutations(self, sim_noise_poisson_many):
+        out_dir, n_replicates = sim_noise_poisson_many
+        total = 0
+        for i in range(1, n_replicates + 1):
+            with open(out_dir + "%d.maf" % i) as f:
+                total += sum(1 for _ in f) - 1
+        assert total > 0
 
     def test_uniform_noise_maf_created(self, sim_noise_uniform):
         assert os.path.exists(sim_noise_uniform)

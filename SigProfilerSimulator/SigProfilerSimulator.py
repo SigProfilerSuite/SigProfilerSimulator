@@ -466,18 +466,20 @@ def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, s
             iter_bin += 1
 
 
-        # Generate unique seeds for each process
-        # (seed_file and randomize_seed were already resolved above, to read the
-        # first seed before mut_tracker; reused here, not re-resolved.)
-        log_out.write("\n-------Seeds for random number generation per process------- \n")
-        seeds = []
-        with open(seed_file) as f:
-            for i in range (0, max_seed, 1):
-                new_seed = int(f.readline().strip())
-                if randomize_seed:
-                    new_seed = int(new_seed / time.time())
-                seeds.append(new_seed)
-                log_out.write("Process " + str(i) + ": " + str(new_seed) + "\n")
+        # Derive each chromosome's own seed from the master seed's SeedSequence, keyed
+        # by chromosome identity rather than by worker/process index: a chromosome
+        # gets the same child seed whatever max_seed (and so the CPU count) happens to
+        # be, instead of depending on which worker it was round-robin'd into above.
+        # (seed_file and randomize_seed were already resolved above, to read
+        # first_seed before mut_tracker; reused here, not re-resolved.)
+        log_out.write("\n-------Seeds for random number generation per chromosome------- \n")
+        chrom_seed_sequences = np.random.SeedSequence(first_seed).spawn(len(chromosomes))
+        chrom_seeds = {
+            chrom: int(child_seq.generate_state(1)[0])
+            for chrom, child_seq in zip(sorted(chromosomes), chrom_seed_sequences)
+        }
+        for chrom in sorted(chromosomes):
+            log_out.write("Chromosome " + chrom + ": " + str(chrom_seeds[chrom]) + "\n")
 
         log_out.write("\n\n\n-------Runtime Checkpoints------- \n")
         log_out.close()
@@ -503,7 +505,8 @@ def SigProfilerSimulator (project, project_path, genome, contexts, exome=None, s
         results = []
         for i in range (0, len(chromosomes_parallel), 1):
             mut_dict_parallel = {k1:{k2:{k3:{k4:v4 for k4, v4 in v3.items() if k4 in chromosomes_parallel[i]} for k3, v3 in v2.items()} for k2, v2 in v1.items()} for k1, v1 in mut_dict.items()}
-            r = pool.apply_async(simScript.simulator, args=(sample_names, mut_dict_parallel, chromosome_string_path, tsb_ref, tsb_ref_rev, simulations, seeds[i], cushion, output_path, updating, chromosomes_parallel[i], project, genome, bed, bed_file, contexts, overlap, project_path, seqInfo, log_file, spacing, noisePoisson, noiseUniform, vcf, mask))
+            worker_chrom_seeds = {chrom: chrom_seeds[chrom] for chrom in chromosomes_parallel[i]}
+            r = pool.apply_async(simScript.simulator, args=(sample_names, mut_dict_parallel, chromosome_string_path, tsb_ref, tsb_ref_rev, simulations, first_seed, cushion, output_path, updating, chromosomes_parallel[i], project, genome, bed, bed_file, contexts, overlap, project_path, seqInfo, log_file, spacing, noisePoisson, noiseUniform, vcf, mask), kwds={"chrom_seeds": worker_chrom_seeds})
             results.append(r)
         pool.close()
         pool.join()

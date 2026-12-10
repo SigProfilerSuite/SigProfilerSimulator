@@ -1055,7 +1055,7 @@ def mut_tracker (sample_names, samples, reference_sample, nucleotide_context_fil
 	
 	
 	
-def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, tsb_ref_rev, simulation_number, seed, cushion, output_path, updating, chromosomes, project, genome, bed, bed_file, contexts, overlap, project_path, seqInfo, log_file, spacing, noisePoisson, noiseUniform, vcf, mask):
+def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, tsb_ref_rev, simulation_number, seed, cushion, output_path, updating, chromosomes, project, genome, bed, bed_file, contexts, overlap, project_path, seqInfo, log_file, spacing, noisePoisson, noiseUniform, vcf, mask, chrom_seeds=None):
 	'''
 	Simulates mutational signatures in human cancer in an unbiased fashion. The function
 		requires a list of sample names, a dictionary of the number of mutations for each
@@ -1093,6 +1093,10 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 					  contexts  -> desired nucleotide contexts for simulation
 						 exome  -> flag that simulates based upon the exome
 					   overlap  -> flag that allows SNV mutations and DBS mutations to overlap. By default, they will not overlap.
+					chrom_seeds -> optional {chromosome: seed} mapping. When given, each chromosome reseeds
+								   fastrand/rng/prng with its own seed instead of sharing the one `seed`
+								   argument for the whole call, so results depend only on chromosome
+								   identity, not on how many chromosomes this call happens to process.
 
 	Returns:
 		None 
@@ -1124,19 +1128,24 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 	
 	dinuc_non_tsb = ['AC', 'AT', 'CA', 'CG', 'GC', 'TA']
 
-	# Set seed
-	try:
-		fastrand.pcg32_seed(seed)
-	except:
-		seed = seed % 100
-		fastrand.pcg32_seed(seed)
+	def seed_generators(s):
+		'''(Re)seeds fastrand and returns local numpy/random generators derived from the
+		same seed, independent of the global random/numpy state so a call into
+		simulator() never leaves global RNG state changed as a side effect.'''
+		try:
+			fastrand.pcg32_seed(s)
+		except:
+			s = s % 100
+			fastrand.pcg32_seed(s)
+		return np.random.default_rng(s), random.Random(s)
 
-	# Local generators for this worker's own randomness (mask sampling, noise,
-	# inserted-base draws), independent of the global random/numpy state so a
-	# call into simulator() never leaves global RNG state changed as a side
-	# effect. fastrand (above) keeps seeding position draws as before.
-	rng = np.random.default_rng(seed)
-	prng = random.Random(seed)
+	# With chrom_seeds, each chromosome reseeds with its own, independently-derived
+	# seed at the top of the per-chromosome loop below, so results depend only on
+	# chromosome identity -- never on how many chromosomes this call happens to
+	# handle or in what order. Without it (the caller passed one seed for the whole
+	# call), seed everything once, as before.
+	if chrom_seeds is None:
+		rng, prng = seed_generators(seed)
 
 	if seqInfo:
 		seqOut_path = project_path + "output/vcf_files/simulations/"
@@ -1145,6 +1154,8 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 	ranges = {}
 	file_context = "_".join(contexts)
 	for chrom in chromosomes:
+		if chrom_seeds is not None:
+			rng, prng = seed_generators(chrom_seeds[chrom])
 		if bed:
 			chrom_range = bed_ranges (chrom, bed_file, cushion)
 		with open (chromosome_string_path + chrom + ".txt", "rb") as f:
