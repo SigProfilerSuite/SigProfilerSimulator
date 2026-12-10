@@ -16,10 +16,24 @@ import pytest
 
 import SigProfilerSimulator.SigProfilerSimulator as spsmod
 from SigProfilerSimulator.SigProfilerSimulator import SigProfilerSimulator
+from SigProfilerSimulator.mutational_simulator import simulator
 
 GENOME = "synthtest"
 CHROMOSOMES = ["1", "2", "3"]
 CHROM_BYTES = bytes([1, 3] * 100)  # alternating no-bias C/T, long enough with cushion=0
+
+# Mirrors the tsb_ref / tsb_ref_rev encoding built in SigProfilerSimulator.py:
+# byte value -> [transcriptional bias, nucleotide]. simulator() takes these as plain
+# arguments rather than importing them, so tests must supply the same mapping.
+TSB_REF = {0: ['N', 'A'], 1: ['N', 'C'], 2: ['N', 'G'], 3: ['N', 'T'],
+           4: ['T', 'A'], 5: ['T', 'C'], 6: ['T', 'G'], 7: ['T', 'T'],
+           8: ['U', 'A'], 9: ['U', 'C'], 10: ['U', 'G'], 11: ['U', 'T'],
+           12: ['B', 'A'], 13: ['B', 'C'], 14: ['B', 'G'], 15: ['B', 'T'],
+           16: ['N', 'N'], 17: ['T', 'N'], 18: ['U', 'N'], 19: ['B', 'N']}
+TSB_REF_REV = {'N': {'A': 0, 'C': 1, 'G': 2, 'T': 3, 'N': 16},
+               'T': {'A': 4, 'C': 5, 'G': 6, 'T': 7, 'N': 17},
+               'U': {'A': 8, 'C': 9, 'G': 10, 'T': 11, 'N': 18},
+               'B': {'A': 12, 'C': 13, 'G': 14, 'T': 15, 'N': 19}}
 
 
 def _make_reference(tmp_path):
@@ -113,14 +127,6 @@ class TestEmptySampleNameDroppedBeforeVcfOutput:
 
 
 class TestOutputIndependentOfCpuCount:
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "the per-chromosome random stream is keyed by worker/process index, which "
-            "depends on cpu_count(), not by chromosome identity -- so the same seed_file "
-            "gives different placements depending on how many CPUs happen to be visible"
-        ),
-    )
     def test_same_master_seed_gives_identical_output_at_any_cpu_count(self, tmp_path, monkeypatch):
         """A chromosome's simulated mutations must depend only on the seed file and the
         input, never on how many worker processes happened to run the simulation."""
@@ -146,3 +152,52 @@ class TestOutputIndependentOfCpuCount:
         one_worker = run(1, "one")
         one_worker_per_chromosome = run(len(CHROMOSOMES) + 5, "many")
         assert one_worker == one_worker_per_chromosome
+
+
+class TestChromSeedsReseedsPerChromosome:
+    def test_processing_two_chromosomes_together_matches_each_seeded_alone(self, tmp_path):
+        """chrom_seeds reseeds fastrand/rng/prng at the top of every chromosome's own
+        iteration (mutational_simulator.simulator()), so simulating two chromosomes
+        together with chrom_seeds must give each chromosome exactly the same result it
+        gets when simulated alone with that chromosome's seed as the plain `seed`
+        argument (the pre-existing, single-seed behavior)."""
+        chrom_dir = tmp_path / "chroms"
+        chrom_dir.mkdir()
+        (chrom_dir / "1.txt").write_bytes(CHROM_BYTES)
+        (chrom_dir / "2.txt").write_bytes(CHROM_BYTES)
+        chrom_dir_str = str(chrom_dir) + "/"
+        tracker = {"6": {"S1": {"C>A": {"1": 3, "2": 3}, "T>G": {"1": 3, "2": 3}}}}
+        seed_for = {"1": 111, "2": 222}
+
+        def run(chromosomes, label, seed, chrom_seeds=None):
+            out = str(tmp_path / ("out_" + label)) + "/"
+            simulator(
+                sample_names=["S1"], mutation_tracker=tracker,
+                chromosome_string_path=chrom_dir_str, tsb_ref=TSB_REF, tsb_ref_rev=TSB_REF_REV,
+                simulation_number=1, seed=seed, cushion=0, output_path=out,
+                updating=False, chromosomes=chromosomes, project="demo", genome="GRCh37",
+                bed=False, bed_file=None, contexts=["6"], overlap=False,
+                project_path=str(tmp_path) + "/", seqInfo=False,
+                log_file=str(tmp_path / ("log_" + label + ".txt")),
+                spacing=1, noisePoisson=False, noiseUniform=0, vcf=False, mask=None,
+                chrom_seeds=chrom_seeds,
+            )
+            return out
+
+        # The plain `seed` passed alongside chrom_seeds below is never used (chrom_seeds
+        # takes over reseeding per chromosome); it is an unrelated value on purpose.
+        together = run(["1", "2"], "together", seed=999, chrom_seeds=seed_for)
+        alone_1 = run(["1"], "alone1", seed=seed_for["1"])
+        alone_2 = run(["2"], "alone2", seed=seed_for["2"])
+
+        with open(together + "1_1.maf") as f:
+            together_1 = f.read()
+        with open(together + "1_2.maf") as f:
+            together_2 = f.read()
+        with open(alone_1 + "1_1.maf") as f:
+            alone_1_content = f.read()
+        with open(alone_2 + "1_2.maf") as f:
+            alone_2_content = f.read()
+
+        assert together_1 == alone_1_content
+        assert together_2 == alone_2_content
