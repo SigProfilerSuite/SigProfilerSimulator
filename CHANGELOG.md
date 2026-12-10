@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-10
+
+### Changed
+
+- test(simulator): cover worker/seed partitioning and the vcf blank-sample cleanup
+
+- docs(simulator): clarify how the per-chromosome mutation split behaves across replicates
+
+
+### Fixed
+
+- fix(simulator): derive each chromosome's seed independently of CPU count
+
 ## [1.5.0] - 2026-12-09
 
 ### Added
