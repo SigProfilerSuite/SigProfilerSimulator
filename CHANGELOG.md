@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-11
+
+### Fixed
+
+- fix(simulator): match the Q transcription-strand bucket by its own key
+
 ## [1.5.1] - 2026-12-10
 
 ### Changed
