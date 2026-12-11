@@ -258,3 +258,37 @@ class TestSnvBedCoordinateRemap:
         for row in rows:
             pos = int(row[5]) - 1  # MAF Start_position is the anchor position + 1
             assert 2000 <= pos <= 2600, "SNV at %d landed outside the BED region" % pos
+
+
+# ─── sim == 8 (DBS186 TSB branch): the 'Q' bucket (dinucleotide types with
+#     no defined transcriptional strand, e.g. AC) must be matched like any
+#     other TSB bucket ──────────────────────────────────────────────────────
+
+class TestDbs186QBiasBucket:
+    def test_q_biased_dbs_request_is_placed(self, tmp_path):
+        """A Q-biased catalogue entry is looked up by the constant key 'Q',
+        not by the candidate position's own real T/U/B/N annotation -- the
+        two only coincide by accident, so using the real annotation instead
+        of 'Q' means a Q-biased request can never find a match. On a
+        two-base 'AC' chromosome the only possible candidate dinucleotide is
+        'AC' itself, so the single requested mutation must be placed."""
+        chrom_dir = tmp_path / "chroms_q"
+        chrom_dir.mkdir()
+        (chrom_dir / "1.txt").write_bytes(bytes([0, 1]))  # "AC": tsb_ref[0]=['N','A'], tsb_ref[1]=['N','C']
+        mutation_tracker = {"DBS186": {"S1": {"Q:AC>GT>AC": {"1": 1}}}}
+        out = str(tmp_path / "out_q") + "/"
+
+        simulator(
+            sample_names=["S1"], mutation_tracker=mutation_tracker,
+            chromosome_string_path=str(chrom_dir) + "/", tsb_ref=TSB_REF, tsb_ref_rev=TSB_REF_REV,
+            simulation_number=1, seed=7, cushion=0, output_path=out,
+            updating=False, chromosomes=["1"], project="qbias", genome="GRCh37",
+            bed=False, bed_file=None, contexts=["DBS186"], overlap=False,
+            project_path=str(tmp_path) + "/", seqInfo=False, log_file=str(tmp_path / "logq.txt"),
+            spacing=1, noisePoisson=False, noiseUniform=0, vcf=False, mask=None,
+        )
+
+        with open(out + "1_1.maf") as f:
+            rows = [l.rstrip("\n").split("\t") for l in f if l.strip()]
+        assert len(rows) == 1, rows
+        assert rows[0][-1] == "QAC", rows[0]
