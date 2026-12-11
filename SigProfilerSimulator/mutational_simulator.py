@@ -2941,8 +2941,10 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									else:
 										mutNuc = ''.join([tsb_ref[base][1] for base in sequence[random_number - mut_start:random_number + mut_start+1]])
 									
-									mutNuc = nuc_bias + mutNuc
-									revCompMutNuc = revbias(nuc_bias) + revcompl(mutNuc[1:])  
+									bias_key = 'Q' if tsb_type == 'Q' else nuc_bias
+									rev_bias_key = 'Q' if tsb_type == 'Q' else revbias(nuc_bias)
+									mutNuc = bias_key + mutNuc
+									revCompMutNuc = rev_bias_key + revcompl(mutNuc[1:])  
 									if tsb_type == 'Q':
 										if mutNuc in dinuc_non_tsb or revCompMutNuc in dinuc_non_tsb:
 											l -= 1
@@ -2951,9 +2953,9 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 									# If the nucleotide is desired (present in the mutation dictionary), write
 									# it to the output file and update the dictionary
 									bases = None
-									if mutNuc in base_keys[nuc_bias]:
-										nucIndex = base_keys[nuc_bias].index(mutNuc)
-										if nuc_keys_tsb[nuc_bias][nucIndex] in mutationsCountTSB[tsb_type] and mutationsCountTSB[tsb_type][nuc_keys_tsb[nuc_bias][nucIndex]] != 0:		
+									if mutNuc in base_keys[bias_key]:
+										nucIndex = base_keys[bias_key].index(mutNuc)
+										if nuc_keys_tsb[bias_key][nucIndex] in mutationsCountTSB[tsb_type] and mutationsCountTSB[tsb_type][nuc_keys_tsb[bias_key][nucIndex]] != 0:		
 											# Exclude mutations if new position overlaps an existing mutation or if it is within
 											# the user-specified spacing (default=1bp to exclude DBSs)
 											if not overlap:
@@ -2969,46 +2971,46 @@ def simulator (sample_names, mutation_tracker, chromosome_string_path, tsb_ref, 
 
 											
 											if sim == 8:
-												bases = nuc_keys_tsb[nuc_bias][nucIndex][mut_save+3:mut_save+5]
+												bases = nuc_keys_tsb[bias_key][nucIndex][mut_save+3:mut_save+5]
 												context_up = 'DBS'
 												if vcf:
-													print (''.join([chrom,"\t",str(random_number+1),"\t",sample,"\t", nuc_keys_tsb[nuc_bias][nucIndex][mut_save:mut_save+2],"\t",nuc_keys_tsb[nuc_bias][nucIndex][mut_save+3:mut_save+5],"\t.\tSimulations\t",genome,"\t",mutNuc,"\t","+1"]), file=out_vcf)
+													print (''.join([chrom,"\t",str(random_number+1),"\t",sample,"\t", nuc_keys_tsb[bias_key][nucIndex][mut_save:mut_save+2],"\t",nuc_keys_tsb[bias_key][nucIndex][mut_save+3:mut_save+5],"\t.\tSimulations\t",genome,"\t",mutNuc,"\t","+1"]), file=out_vcf)
 												
 												else:
-													print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),"+1",".","DBS", nuc_keys_tsb[nuc_bias][nucIndex][2:4],".",nuc_keys_tsb[nuc_bias][nucIndex][5:],".\t.",sample+"_"+str(simulations), mutNuc]), file=out_vcf)
+													print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),"+1",".","DBS", nuc_keys_tsb[bias_key][nucIndex][2:4],".",nuc_keys_tsb[bias_key][nucIndex][5:],".\t.",sample+"_"+str(simulations), mutNuc]), file=out_vcf)
 												if seqInfo:
-													print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",nuc_keys_tsb[nuc_bias][nucIndex][2:4],">",nuc_keys_tsb[nuc_bias][nucIndex][5:],"\t","+1"]), file=outSeq)										
+													print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",nuc_keys_tsb[bias_key][nucIndex][2:4],">",nuc_keys_tsb[bias_key][nucIndex][5:],"\t","+1"]), file=outSeq)										
 												recorded_positions.add(random_number)
 												if context_up == 'DBS':
 													recorded_positions.add(random_number+1)
 											else:
-												bases = nuc_keys_tsb[nuc_bias][nucIndex][mut_save+2]
+												bases = nuc_keys_tsb[bias_key][nucIndex][mut_save+2]
 												context_up = 'SNP'
 												if vcf:
-													print (''.join([chrom,"\t",str(random_number+1),"\t",sample,"\t", nuc_keys_tsb[nuc_bias][nucIndex][mut_save],"\t",nuc_keys_tsb[nuc_bias][nucIndex][mut_save+2],"\t.\tSimulations\t",genome,"\t",mutNuc,"\t","+1"]), file=out_vcf)
+													print (''.join([chrom,"\t",str(random_number+1),"\t",sample,"\t", nuc_keys_tsb[bias_key][nucIndex][mut_save],"\t",nuc_keys_tsb[bias_key][nucIndex][mut_save+2],"\t.\tSimulations\t",genome,"\t",mutNuc,"\t","+1"]), file=out_vcf)
 												else:
-													print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),"+1",".","SNP", nuc_keys_tsb[nuc_bias][nucIndex][mut_save],".",nuc_keys_tsb[nuc_bias][nucIndex][mut_save+2],".\t.",sample+"_"+str(simulations), mutNuc]), file=out_vcf)
+													print ('\t'.join([".",".","sims",genome,chrom,str(random_number+1),str(random_number+1),"+1",".","SNP", nuc_keys_tsb[bias_key][nucIndex][mut_save],".",nuc_keys_tsb[bias_key][nucIndex][mut_save+2],".\t.",sample+"_"+str(simulations), mutNuc]), file=out_vcf)
 
 												if seqInfo:
 													mutNuc_seq = ''.join([tsb_ref[base][1] for base in sequence[random_number - 2:random_number + 3]])
-													mutNuc_seq = nuc_bias + ":" + mutNuc_seq
-													print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",mutNuc_seq[0:4], "[",nuc_keys_tsb[nuc_bias][nucIndex][mut_save],">",nuc_keys_tsb[nuc_bias][nucIndex][mut_save+2],"]",mutNuc_seq[5:], "\t","+1"]), file=outSeq)
+													mutNuc_seq = bias_key + ":" + mutNuc_seq
+													print(''.join([sample, "\t",chrom,  "\t", str(random_number+1),  "\t",mutNuc_seq[0:4], "[",nuc_keys_tsb[bias_key][nucIndex][mut_save],">",nuc_keys_tsb[bias_key][nucIndex][mut_save+2],"]",mutNuc_seq[5:], "\t","+1"]), file=outSeq)
 										
 											recorded_positions.add(random_number)
 											if context_up == 'DBS':
 												recorded_positions.add(random_number+1)
-											mutationsCountTSB[tsb_type][nuc_keys_tsb[nuc_bias][nucIndex]] -= 1
+											mutationsCountTSB[tsb_type][nuc_keys_tsb[bias_key][nucIndex]] -= 1
 
 											l = 0
-											if mutationsCountTSB[tsb_type][nuc_keys_tsb[nuc_bias][nucIndex]] == 0:
-												del mutationsCountTSB[tsb_type][nuc_keys_tsb[nuc_bias][nucIndex]]
-												del nuc_keys_tsb[nuc_bias][nucIndex]
-												del base_keys[nuc_bias][nucIndex] 
+											if mutationsCountTSB[tsb_type][nuc_keys_tsb[bias_key][nucIndex]] == 0:
+												del mutationsCountTSB[tsb_type][nuc_keys_tsb[bias_key][nucIndex]]
+												del nuc_keys_tsb[bias_key][nucIndex]
+												del base_keys[bias_key][nucIndex] 
 
 									# If the reverse complement of the nucleotide context is desired,
 									# write it to the output file as the reverse complement.
-									elif revCompMutNuc in base_keys[revbias(nuc_bias)]:
-										rev_tsb_type = revbias(nuc_bias)
+									elif revCompMutNuc in base_keys[rev_bias_key]:
+										rev_tsb_type = rev_bias_key
 										nucIndex = base_keys[rev_tsb_type].index(revCompMutNuc)
 										if nuc_keys_tsb[rev_tsb_type][nucIndex] in mutationsCountTSB[tsb_type] and mutationsCountTSB[tsb_type][nuc_keys_tsb[rev_tsb_type][nucIndex]] != 0:
 										
